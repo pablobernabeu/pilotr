@@ -54,7 +54,7 @@ jobs:
           http-user-agent: ${{ matrix.config.http-user-agent }}
           use-public-rspm: true
 
-      - uses: r-lib/actions/setup-r-dependencies@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05  # v2.14.0
+      - uses: r-lib/actions/setup-r-dependencies@1e03434f9fdf4224c0fdecbfa86c12cc9505979a  # v2.14.1
         with:
           working-directory: r/pilotr
           extra-packages: any::rcmdcheck
@@ -110,7 +110,7 @@ jobs:
 
       # Everything without a declared floor, resolved normally, so that the step below is the only
       # thing pinning a version and a failure points at the floor rather than at the resolution.
-      - uses: r-lib/actions/setup-r-dependencies@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05  # v2.14.0
+      - uses: r-lib/actions/setup-r-dependencies@1e03434f9fdf4224c0fdecbfa86c12cc9505979a  # v2.14.1
         with:
           working-directory: r/pilotr
           dependencies: '"hard"'
@@ -180,7 +180,7 @@ jobs:
       # itself is pinned so that one of its releases cannot turn this job red with no source change;
       # raise this pin, the version DESCRIPTION records and the version both copies of
       # CONTRIBUTING.md install in the same commit.
-      - uses: r-lib/actions/setup-r-dependencies@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05  # v2.14.0
+      - uses: r-lib/actions/setup-r-dependencies@1e03434f9fdf4224c0fdecbfa86c12cc9505979a  # v2.14.1
         with:
           working-directory: r/pilotr
           extra-packages: cran::roxygen2@8.0.0
