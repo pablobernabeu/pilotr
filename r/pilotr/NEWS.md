@@ -51,6 +51,9 @@
   is not a syntactic R name, and list the names to change. brms cannot carry
   them, and the emitted code did not parse or described another model.
 
+* `spec_from_model()` reads a pilot whose formula has a column in backticks,
+  such as `log-freq`, where it stopped with an invalid specification.
+
 # pilotr 0.4.0
 
 ## Upgrading from the previous release (0.3.1)

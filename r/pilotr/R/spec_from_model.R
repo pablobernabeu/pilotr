@@ -143,9 +143,10 @@
 # A fitted-model term name written in the specification's key convention.
 #
 # lme4 already writes an interaction between two model-frame columns as "a:b", which is what a
-# specification uses, so the only work is to expand any product column back into its components
-# and to rename the intercept. The expansion repeats because a product column may itself have a
-# product column among its parts.
+# specification uses, so the only work is to expand any product column back into its components,
+# to take off the backticks round a column whose name is not syntactic and to rename the
+# intercept. `products` holds the replacements for both. The expansion repeats because a product
+# column may itself have a product column among its parts.
 .spec_key <- function(term, products) {
   if (identical(term, "(Intercept)")) return("intercept")
   parts <- strsplit(term, ":", fixed = TRUE)[[1]]
@@ -346,7 +347,8 @@
     stop("spec_from_model() cannot carry the coding of '", cn, "'. The `contrasts` argument gave ",
          "it to the fixed effects only, and the random slope of '", cn, "' kept the coding of the ",
          "data column. Set the coding on the column, which has to be a factor, as in ",
-         "contrasts(data$", cn, ") <- ", if (is.character(stored)) sprintf("\"%s\"", stored)
+         "contrasts(data$", .quoted(cn), ") <- ",
+         if (is.character(stored)) sprintf("\"%s\"", stored)
          else "m for a matrix m", ", and refit the model without the argument.", call. = FALSE)
   cm
 }
@@ -478,8 +480,7 @@
 # placeholder. A key that is not a syntactic name, such as the interaction "a:b", is quoted with
 # backticks, as c() needs it.
 .sesoi_example <- function(keys) {
-  quoted <- ifelse(make.names(keys) == keys, keys, paste0("`", keys, "`"))
-  paste0("sesoi = c(", paste(sprintf("%s = ...", quoted), collapse = ", "), ")")
+  paste0("sesoi = c(", paste(sprintf("%s = ...", .quoted(keys)), collapse = ", "), ")")
 }
 
 # Refuse a `sesoi` that is not a set of named numbers. Whether the names are coefficients of the
@@ -618,7 +619,8 @@
 #' a factor, a character vector or a logical vector is treated as categorical. Its contrast coding
 #' is the one the model was fitted with, whether that came from the column, the `contrasts` argument
 #' or the option of that name, which makes the emitted contrast-column names agree with the
-#' coefficient names lme4 produced. lme4 applies the `contrasts` argument to the fixed effects
+#' coefficient names lme4 produced, without the backticks lme4 puts round a name such as
+#' `log-freq`. lme4 applies the `contrasts` argument to the fixed effects
 #' only, so a factor whose random slope has another coding is refused. Set the coding on the data
 #' column, with `contrasts(data$cond) <- "contr.sum"` for example. A numeric column with exactly two
 #' distinct values is also treated as categorical, on the reasoning that a two-valued numeric
@@ -947,6 +949,10 @@ spec_from_model <- function(fit, name = NULL, seed = 1, n_subject = NULL, n_item
     if (!is.null(parts)) products[[cn]] <- parts
   }
   design_cols <- setdiff(cols, names(products))
+  # The fit writes a column whose name is not syntactic in backticks, as in `log-freq`, and those of
+  # a factor with the contrast's label behind them. `spelt` gives each such term the column's name.
+  odd <- cols[.quoted(cols) != cols]
+  spelt <- stats::setNames(as.list(odd), .quoted(odd))
 
   # ---- factors and continuous predictors ----
   factors <- list()
@@ -977,6 +983,7 @@ spec_from_model <- function(fit, name = NULL, seed = 1, n_subject = NULL, n_item
       factors[[length(factors) + 1L]] <- c(
         list(name = cn, levels = levels(f), contrasts = contr), .placement(const, unit_group))
       used <- c(used, names(contr))
+      if (cn %in% odd) spelt[paste0(.quoted(cn), lab)] <- as.list(names(contr))
       kinds[cn] <- "factor"
       if (!length(const)) within[cn] <- nlevels(f)
       if (is_rotated(v, const)) {
@@ -1028,6 +1035,7 @@ spec_from_model <- function(fit, name = NULL, seed = 1, n_subject = NULL, n_item
             paste(sprintf("'%s' as the interaction '%s'", names(products),
                           vapply(names(products), .spec_key, character(1),
                                  products = products)), collapse = ", "), ".")
+  spelt <- c(products, spelt)
   factors <- .combine_between(factors, c(used, yname))
   # Every name the specification gives to a column besides the units' own.
   taken <- c(mapping, yname, vapply(factors, function(f) f[["name"]], character(1)),
@@ -1066,7 +1074,7 @@ spec_from_model <- function(fit, name = NULL, seed = 1, n_subject = NULL, n_item
   fe <- lme4::fixef(fit)
   keys <- setdiff(names(fe), "(Intercept)")
   coefs <- stats::setNames(lapply(keys, function(k) as.numeric(fe[[k]])),
-                           vapply(keys, .spec_key, character(1), products = products))
+                           vapply(keys, .spec_key, character(1), products = spelt))
   # A model fitted without an intercept still needs the field, and zero is what its absence
   # means. Saying so is better than leaving a required field out and failing validation.
   if (!"(Intercept)" %in% names(fe))
@@ -1124,7 +1132,7 @@ spec_from_model <- function(fit, name = NULL, seed = 1, n_subject = NULL, n_item
   vc_base <- vapply(names(vc), base_of, character(1))
   random <- list()
   for (fg in fit_groups) {
-    entry <- .random_entry(vc, names(vc)[vc_base == fg], products)
+    entry <- .random_entry(vc, names(vc)[vc_base == fg], spelt)
     sg <- mapping[[fg]]
     if (!sg %in% c("subject", "item")) {
       entry$over <- over[[fg]]

@@ -147,7 +147,8 @@ covariate is not recorded anywhere in a fitted model, so it is inferred here. A 
 a factor, a character vector or a logical vector is treated as categorical. Its contrast coding
 is the one the model was fitted with, whether that came from the column, the \code{contrasts} argument
 or the option of that name, which makes the emitted contrast-column names agree with the
-coefficient names lme4 produced. lme4 applies the \code{contrasts} argument to the fixed effects
+coefficient names lme4 produced, without the backticks lme4 puts round a name such as
+\code{log-freq}. lme4 applies the \code{contrasts} argument to the fixed effects
 only, so a factor whose random slope has another coding is refused. Set the coding on the data
 column, with \code{contrasts(data$cond) <- "contr.sum"} for example. A numeric column with exactly two
 distinct values is also treated as categorical, on the reasoning that a two-valued numeric

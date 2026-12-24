@@ -1003,3 +1003,44 @@ test_that("spec_from_model refuses what it cannot read, saying what to do instea
   # Not a model at all.
   expect_error(spec_from_model(42), "not an object of class 'numeric'", fixed = TRUE)
 })
+
+test_that("a pilot's columns may have names that a formula quotes", {
+  # R writes the coefficient of such a column in backticks. The backticks went into the
+  # specification's keys, which then named no column, so the call stopped.
+  skip_if_not_installed("lme4")
+  set.seed(8)
+  d <- expand.grid(item = 1:12, subject = 1:16)
+  d$type <- factor(ifelse(d$item > 6, "word", "nonword"))
+  d$freq <- stats::rnorm(12)[d$item]
+  d$site <- (d$subject - 1) %/% 4
+  d$rt <- 0.3 * d$freq + 0.4 * (d$type == "word") + stats::rnorm(16, 0, 0.5)[d$subject] +
+    stats::rnorm(192)
+  d[["reaction time"]] <- d$rt
+  d[["word type"]] <- d$type
+  d[["log-freq"]] <- d$freq
+  d[["test site"]] <- d$site
+  read <- function(formula, ...)
+    suppressWarnings(suppressMessages(spec_from_model(lme4::lmer(formula, d), ...)))
+  odd <- read(`reaction time` ~ `word type` * `log-freq` + (1 + `log-freq` || subject) +
+                (1 | item) + (1 | `test site`))
+  plain <- read(rt ~ type * freq + (1 + freq || subject) + (1 | item) + (1 | site))
+  expect_named(odd$fixed$coefficients,
+               c("word typeword", "log-freq", "word typeword:log-freq"))
+  expect_named(odd$random$subject$slopes, "log-freq")
+  expect_identical(odd$response$name, "reaction time")
+  # The same design as under plain names, with the same numbers.
+  renamed <- jsonlite::toJSON(unclass(odd)[names(odd)], digits = NA, auto_unbox = TRUE)
+  for (n in list(c("reaction time", "rt"), c("word type", "type"), c("log-freq", "freq"),
+                 c("test site", "site")))
+    renamed <- gsub(n[1], n[2], renamed, fixed = TRUE)
+  expect_identical(as.character(renamed), as.character(
+    jsonlite::toJSON(unclass(plain)[names(plain)], digits = NA, auto_unbox = TRUE)))
+  # The safeguard value is read under the fit's own name for the coefficient.
+  careful <- read(`reaction time` ~ `log-freq` + (1 | subject), effects = "safeguard")
+  expect_gt(careful$fixed$coefficients[["log-freq"]], 0)
+  # A column computed by a call that quotes a name keeps the call as its name.
+  scaled <- read(rt ~ scale(`log-freq`) + (1 | subject))
+  expect_named(scaled$fixed$coefficients, "scale(`log-freq`)")
+  expect_identical(deparse(model_formula(scaled)),
+                   ".y ~ `scale(\\`log-freq\\`)` + (1 | subject)")
+})
