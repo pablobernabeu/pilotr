@@ -82,8 +82,8 @@
 .SOLVE_INV_SQRT_2PI <- 0.3989422804014327
 
 # Every number that reaches a refusal message goes through this, so that the two engines format
-# it the same way. Both call the C library's %g on a double.
-.solve_num <- function(v) sprintf("%g", v)
+# it the same way, with six significant digits of its exact value.
+.solve_num <- function(v) .num_g(v)
 
 # The scale the fit is linear on, and its inverse. The inverse is applied to the solved point and
 # to both interval bounds, so it has to be monotone across everything the fit can return; under

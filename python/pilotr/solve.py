@@ -93,7 +93,7 @@ def _phi(x: float) -> float:
 
 def _num(v: float) -> str:
     """Every number reaching a refusal message goes through this, so that the two engines
-    format it the same way. Both call the C library's %g on a double."""
+    format it the same way, with six significant digits of its exact value."""
     return "%g" % v
 
 

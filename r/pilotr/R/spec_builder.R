@@ -281,6 +281,56 @@ build_spec <- function(p) {
   c(p, a2 * b2 - (((p - a1 * b1) - a2 * b1) - a1 * b2))
 }
 
+# a * 10^k rounded to a whole number, an exact tie going to the even one, for a >= 0. The remainder
+# is formed without error, so the result is that of the exact value of `a`. NA where 10^k or the
+# result is too large to be exact.
+.scaled_whole <- function(a, k) {
+  if (abs(k) > 22L) return(NA_real_)
+  p10 <- 1
+  for (i in seq_len(abs(k))) p10 <- p10 * 10
+  if (k >= 0L) {
+    p <- .two_prod(a, p10)
+    n <- floor(p[1L])
+    beyond_half <- ((p[1L] - n) - 0.5) + p[2L]
+  } else {
+    n <- floor(a / p10)
+    p <- .two_prod(n, p10)
+    beyond_half <- ((a - p[1L]) - p[2L]) - p10 / 2
+  }
+  if (n >= 2^53) return(NA_real_)
+  if (beyond_half > 0 || (beyond_half == 0 && n %% 2 == 1)) n + 1 else n
+}
+
+# A number as C's "%.<digits>f" and "%.<sig>g" write it, and as Python does. R's sprintf() does not
+# always do so on Windows, where "%.3f" gives 0.012 for 0.0125, a double just above that decimal.
+# Text that the Python package writes as well therefore goes through these. sprintf() keeps the
+# values that are not finite and those too large or small for exact arithmetic.
+.num_fixed <- function(v, digits) {
+  vapply(as.numeric(v), function(x) {
+    n <- if (is.finite(x)) .scaled_whole(abs(x), digits) else NA_real_
+    if (is.na(n)) return(sprintf("%.*f", as.integer(digits), x))
+    s <- sprintf("%.0f", n)
+    s <- paste0(strrep("0", max(0L, digits + 1L - nchar(s))), s)
+    at <- nchar(s) - digits
+    paste0(if (x < 0) "-", substr(s, 1L, at), ".", substr(s, at + 1L, nchar(s)))
+  }, character(1))
+}
+.num_g <- function(v, sig = 6L) {
+  vapply(as.numeric(v), function(x) {
+    e <- if (is.finite(x) && x != 0) as.integer(sub("^.*e", "", sprintf("%.17e", x))) else 0L
+    n <- if (is.finite(x) && x != 0) .scaled_whole(abs(x), sig - 1L - e) else NA_real_
+    if (is.na(n)) return(sprintf("%.*g", sig, x))
+    if (n >= 10^sig) { n <- n / 10; e <- e + 1L }
+    s <- sprintf("%.0f", n)
+    plain <- e >= -4L && e < sig
+    if (plain && e < 0L) s <- paste0(strrep("0", -e), s)
+    at <- if (plain) max(e, 0L) + 1L else 1L
+    decimals <- sub("0+$", "", substr(s, at + 1L, nchar(s)))
+    paste0(if (x < 0) "-", substr(s, 1L, at), if (nzchar(decimals)) ".", decimals,
+           if (!plain) sprintf("e%s%02d", if (e < 0L) "-" else "+", abs(e)))
+  }, character(1))
+}
+
 # The wrapper that carries an already-formatted number through jsonlite as a string.
 #
 # It is lengthened until it appears nowhere in the specification's own text, because a factor

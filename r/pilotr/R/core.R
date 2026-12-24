@@ -164,8 +164,8 @@ as241 <- function(p) {
   involved <- if (!is.null(cols)) sprintf(" Check the correlations among %s.",
                                           paste(sprintf("'%s'", cols[seq_len(i)]), collapse = ", ")) else ""
   stop(sprintf(
-    "the random-effect covariance for '%s' is not positive definite: the Cholesky factorisation failed%s (pivot %g).%s No random-effect distribution has the requested standard deviations and correlations.",
-    if (is.null(label)) "unknown group" else label, where, d, involved), call. = FALSE)
+    "the random-effect covariance for '%s' is not positive definite: the Cholesky factorisation failed%s (pivot %s).%s No random-effect distribution has the requested standard deviations and correlations.",
+    if (is.null(label)) "unknown group" else label, where, .num_g(d), involved), call. = FALSE)
 }
 
 .matvec <- function(L, z) vapply(seq_len(nrow(L)), function(i) .dot(L[i, ], z, length(z)), numeric(1))
@@ -185,8 +185,8 @@ as241 <- function(p) {
 # core.py's twin normalises its "inf" to.
 .stop_poisson_mean <- function(lam) {
   stop(sprintf(
-    "the poisson mean exp(eta) = %g is too large for the inverse-CDF sampler: beyond a mean of about 708.4, exp(-mean) is subnormal and the walk loses accuracy. Lower the poisson intercept or coefficients until the implied mean is at most 708.",
-    lam), call. = FALSE)
+    "the poisson mean exp(eta) = %s is too large for the inverse-CDF sampler: beyond a mean of about 708.4, exp(-mean) is subnormal and the walk loses accuracy. Lower the poisson intercept or coefficients until the implied mean is at most 708.",
+    .num_g(lam)), call. = FALSE)
 }
 
 # Each term is p_k = (p_{k-1} * lam) / k, multiplied before it is divided. spec/SPEC.md fixes
@@ -239,24 +239,24 @@ as241 <- function(p) {
 .BETA_HI <- 1 - .Machine$double.eps / 2
 .BETA_LO <- .Machine$double.xmin * .Machine$double.eps
 
-# Both twins raise these three texts byte for byte. The numbers go through %g in both, and
-# core.py spells a value that is not finite as R does.
+# Both twins raise these three texts byte for byte. The numbers have the six significant digits of
+# %g in both, and core.py spells a value that is not finite as R does.
 .stop_lognormal_overflow <- function(family, eta) {
   stop(sprintf(
-    "the %s response exp(eta + sigma * z) overflows at a linear predictor of %g, so no response can be drawn. Lower the intercept or the coefficients.",
-    family, as.numeric(eta)), call. = FALSE)
+    "the %s response exp(eta + sigma * z) overflows at a linear predictor of %s, so no response can be drawn. Lower the intercept or the coefficients.",
+    family, .num_g(eta)), call. = FALSE)
 }
 
 .stop_beta_shape <- function(eta, phi) {
   stop(sprintf(
-    "the beta mean invlogit(eta) at a linear predictor of %g and precision phi = %g leaves a shape parameter of zero, so no proportion can be drawn. Keep eta between about -745 and 36.7 and phi large enough that mu * phi and (1 - mu) * phi stay positive.",
-    as.numeric(eta), as.numeric(phi)), call. = FALSE)
+    "the beta mean invlogit(eta) at a linear predictor of %s and precision phi = %s leaves a shape parameter of zero, so no proportion can be drawn. Keep eta between about -745 and 36.7 and phi large enough that mu * phi and (1 - mu) * phi stay positive.",
+    .num_g(eta), .num_g(phi)), call. = FALSE)
 }
 
 .stop_beta_underflow <- function(eta, phi) {
   stop(sprintf(
-    "both Gamma variates underflowed to zero at a linear predictor of %g and precision phi = %g, so the proportion is undefined. Raise phi.",
-    as.numeric(eta), as.numeric(phi)), call. = FALSE)
+    "both Gamma variates underflowed to zero at a linear predictor of %s and precision phi = %s, so the proportion is undefined. Raise phi.",
+    .num_g(eta), .num_g(phi)), call. = FALSE)
 }
 
 # exp(w) for the two lognormal families, where w = eta + sigma * z. exp() overflows beyond about

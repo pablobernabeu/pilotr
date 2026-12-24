@@ -93,6 +93,11 @@
   in every locale, and the examples save a specification with
   `writeLines(spec_json(spec), file, useBytes = TRUE)` for the same reason.
 
+* `power_report()` gives the same decimals on Windows as on other systems and in
+  Python. A rate that lies just above a tie, such as 13 of 400, was written as
+  0.032 there and as 0.033 elsewhere. The numbers in the messages that both
+  packages share follow the same rule.
+
 # pilotr 0.4.0
 
 ## Upgrading from the previous release (0.3.1)
