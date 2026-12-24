@@ -187,18 +187,22 @@ column called \code{z_freq} for an interaction and settles where to
 split a name with several underscores. A recognised product column is reported and re-keyed to
 \code{a:b}, and it contributes no factor or predictor of its own.
 
-Grouping factors named \code{subject} and \code{item} are used as they stand. Otherwise, the one with the
-most levels becomes \code{subject}, the largest remaining factor that is crossed with it becomes
-\code{item}, and every other grouping factor whose groups hold whole subjects or whole items becomes
-an extra \code{random} entry with the \code{over} and \code{n} fields that pilotr's additional grouping
-factors take, \code{over} being decided by which unit the factor partitions. A nested term such as
-\code{(1 | site/subject)} therefore gives subjects and an extra entry \code{site} over them. A term whose
-groups hold neither has no counterpart in a specification and is refused, such as
-\code{(1 | subject:item)}, or \code{(1 | subject:cond)} for a condition that varies within subjects. A
-random slope, \code{(1 + cond | subject)}, holds the variation of the latter, and the message
-proposes it. Any renaming is reported by a message and recorded in the \code{group_mapping} attribute
-of the result. When each subject saw only some of the items, the item unit gains a \code{per_subject}
-count, so that the recovered design keeps the partial crossing of the original.
+Grouping factors named \code{subject} and \code{item} are used as they stand. Where a model has no factor
+of one of these names, a nested factor that holds the name takes its place, such as \code{item:set}
+for \code{(1 | set/item)}, and of several, the one with the fewest groups. Without these names, the
+grouping factor with the most levels becomes \code{subject}, and the largest remaining factor that is
+crossed with it becomes \code{item}. Every other grouping factor whose groups hold whole subjects or
+whole items becomes an extra \code{random} entry with the \code{over} and \code{n} fields that pilotr's
+additional grouping factors take, \code{over} being decided by which unit the factor partitions. A
+nested term such as \code{(1 | site/subject)} therefore gives subjects and an extra entry \code{site} over
+them. Any renaming is reported by a message and recorded in the \code{group_mapping} attribute of the
+result. When each subject saw only some of the items, the item unit gains a \code{per_subject} count,
+so that the recovered design keeps the partial crossing of the original.
+
+A term whose groups hold neither whole subjects nor whole items has no counterpart in a
+specification and is refused. Beside \code{(1 | subject)}, that is the case of \code{(1 | subject:item)},
+and of \code{(1 | subject:cond)} for a condition that varies within subjects. A random slope,
+\code{(1 + cond | subject)}, holds the variation of the latter, and the message proposes it.
 
 A specification simulates one observation for each combination of subject, item and level of the
 within factors. A pilot whose model has no random effects of items, such as

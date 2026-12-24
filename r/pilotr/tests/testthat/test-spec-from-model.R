@@ -764,6 +764,77 @@ test_that("a grouping factor named item stays the items when it has the most lev
   expect_identical(rec$random$category[c("over", "n")], list(over = "subject", n = 5L))
 })
 
+test_that("nested grouping factors keep the units that they name", {
+  skip_if_not_installed("lme4")
+  # 24 items and 10 subjects, whose largest nested factor, 'item:set', was taken as the subjects.
+  # n_subject then set the number of items, and the two standard deviations were exchanged.
+  set.seed(4)
+  d <- expand.grid(item = 1:24, cond = factor(c("a", "b")), subject = 1:10)
+  d$site <- (d$subject - 1) %/% 5 + 1
+  d$set <- (d$item - 1) %/% 6 + 1
+  d$rt <- 600 + 30 * (d$cond == "b") + rnorm(10, 0, 50)[d$subject] + rnorm(24, 0, 20)[d$item] +
+    rnorm(480, 0, 80)
+  d$participant <- d$subject
+  d$stim <- d$item
+  read <- function(...)
+    suppressMessages(spec_from_model(suppressWarnings(
+      lme4::lmer(stats::reformulate(c("cond", ...), "rt"), data = d)), n_subject = 60))
+  plain <- read("(1 | subject)", "(1 | item)")
+  units <- list(subject = list(n = 60L), item = list(n = 24L))
+  both <- read("(1 | site/subject)", "(1 | set/item)")
+  expect_identical(both$units, units)
+  expect_identical(attr(both, "group_mapping"),
+                   c("subject:site" = "subject", "item:set" = "item", set = "set", site = "site"))
+  expect_identical(both$random$set[c("over", "n")], list(over = "item", n = 4L))
+  expect_identical(both$random$site[c("over", "n")], list(over = "subject", n = 2L))
+  sds <- function(rec) c(rec$random$subject$intercept_sd, rec$random$item$intercept_sd)
+  expect_gt(sds(both)[1], sds(both)[2])
+  # The nested factors alone name the units too, in any order of their variables, and so does one of
+  # them beside a factor of another name.
+  for (terms in list(c("(1 | site:subject)", "(1 | set:item)"),
+                     c("(1 | subject:site)", "(1 | stim)"),
+                     c("(1 | participant)", "(1 | item:set)"))) {
+    rec <- read(terms)
+    expect_identical(rec$units, units)
+    expect_equal(sds(rec), sds(plain), tolerance = 0.01)
+  }
+  # Of two factors that hold the name, the one with the fewest groups holds whole subjects.
+  d$half <- d$stim %% 2
+  expect_error(read("(1 | site/subject)", "(1 | subject:half)", "(1 | stim)"),
+               "cannot carry the random effects of 'subject:half', whose groups hold neither",
+               fixed = TRUE)
+  # Participants who each met one item are nested in the items, and stay the subjects.
+  one <- d[d$item == d$subject, ]
+  one <- rbind(one, one)
+  one$participant <- rep(1:20, each = 2)[seq_len(nrow(one))]
+  one$item <- (one$participant - 1) %/% 4 + 1
+  one$rt <- one$rt + rnorm(5, 0, 90)[one$item] + rnorm(20, 0, 90)[one$participant]
+  rec <- suppressMessages(spec_from_model(suppressWarnings(
+    lme4::lmer(rt ~ cond + (1 | participant) + (1 | item), data = one))))
+  expect_identical(attr(rec, "group_mapping"), c(participant = "subject", item = "item"))
+})
+
+test_that("the variables of a nested grouping factor are read however lme4 writes it", {
+  expect_identical(.group_parts("subject"), "subject")
+  expect_identical(.group_parts("subject:site"), c("subject", "site"))
+  # Parentheses round the outer factors, and backticks round a name that is not syntactic.
+  expect_identical(.group_parts("subject:(class:school)"), c("subject", "class", "school"))
+  expect_identical(.group_parts("`subject id`:cond"), c("subject id", "cond"))
+  expect_identical(.group_parts("a-b"), "a-b")
+  # With such a name, the interaction was taken as the subjects.
+  skip_if_not_installed("lme4")
+  set.seed(4)
+  d <- expand.grid(trial = 1:6, cond = factor(c("a", "b")), subject = 1:12)
+  d$rt <- 600 + rnorm(12, 0, 50)[d$subject] +
+    rnorm(24, 0, 60)[(d$subject - 1) * 2 + as.integer(d$cond)] + rnorm(144, 0, 80)
+  d[["subject id"]] <- d$subject
+  fit <- lme4::lmer(rt ~ cond + (1 | `subject id`) + (1 | `subject id`:cond), data = d)
+  expect_error(spec_from_model(fit), paste0(
+    "cannot carry the random effects of '`subject id`:cond', whose groups do not hold whole ",
+    "subjects, since a specification has no field for them. Refit the model with a random slope ",
+    "in place of this term, (1 + cond | `subject id`)."), fixed = TRUE)
+})
+
 test_that("spec_from_model refuses a grouping factor that divides both units", {
   skip_if_not_installed("lme4")
   set.seed(4)

@@ -17,11 +17,12 @@
 
 * `spec_from_model()` keeps a grouping factor named `item` as the items, as
   documented, where one with more levels than the participants became the
-  subjects and the participants the items.
+  subjects and the participants the items. A nested factor that holds the name
+  `item` or `subject`, as in `(1 | set/item)`, counts as that unit too.
 
-* `spec_from_model()` refuses a random term whose groups hold neither whole
-  subjects nor whole items, such as `(1 | subject:cond)` or
-  `(1 | subject:item)`, and proposes a random slope where one holds the same
+* `spec_from_model()` refuses a random term that divides the units beside a term
+  for the units themselves, such as `(1 | subject:cond)` or `(1 | subject:item)`
+  beside `(1 | subject)`, and proposes a random slope where one holds the same
   variation. It recorded the term as groups of whole subjects, or took its
   groups for the subjects, so that power could be far too high.
 

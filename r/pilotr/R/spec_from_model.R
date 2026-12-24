@@ -256,8 +256,22 @@
 # finer grouping and belongs in an extra `random` entry with its own `over` and `n`.
 .groups_crossed <- function(a, b) !.group_nested_in(a, b) && !.group_nested_in(b, a)
 
-# The variables that a grouping factor joins, as 'subject' and 'cond' for 'subject:cond'.
-.group_parts <- function(g) strsplit(g, ":", fixed = TRUE)[[1L]]
+# The variables that a grouping factor joins, as 'subject' and 'cond' for 'subject:cond'. The name
+# is read as R code, since lme4 writes a variable in backticks when its name is not syntactic, and
+# some versions put parentheses round the outer factors, as in 'subject:(class:school)'.
+.group_parts <- function(g) {
+  parts <- function(x) {
+    joined <- is.call(x) && (identical(x[[1L]], as.name(":")) || identical(x[[1L]], as.name("(")))
+    if (joined) unlist(lapply(as.list(x)[-1L], parts)) else deparse1(x)
+  }
+  if (!grepl(":", g, fixed = TRUE)) return(g)
+  parts(tryCatch(str2lang(g), error = function(e) as.name(g)))
+}
+
+# The random slope of the variables `by` over the groups that the variables `id` form, as a formula
+# holds it, such as (1 + cond | subject).
+.slope_term <- function(by, id)
+  sprintf("(1 + %s | %s)", paste(.quoted(by), collapse = " * "), paste(.quoted(id), collapse = ":"))
 
 # The other grouping factors that `g` divides by its remaining variables, as 'subject:cond' divides
 # 'subject' by 'cond'.
@@ -287,7 +301,7 @@
   slope <- NULL
   for (h in .divided_groups(g, gnames)) {
     by <- setdiff(.group_parts(g), .group_parts(h))
-    if (all(by %in% design)) slope <- sprintf("(1 + %s | %s)", paste(by, collapse = " * "), h)
+    if (all(by %in% design)) slope <- .slope_term(by, .group_parts(h))
   }
   stop("spec_from_model() cannot carry the random effects of '", g, "', whose groups ",
        if (has_item) "hold neither whole subjects nor whole items"
@@ -297,14 +311,33 @@
        else paste0("with a random slope in place of this term, ", slope, "."), call. = FALSE)
 }
 
-# The grouping factor that plays the subjects: the one named `subject`, or else the one with the
-# most levels. A factor named `item` is the items, however many levels it has, as long as another
-# factor crosses it. When none does, as in a by-item model, the items take the subjects' place.
-.subject_group <- function(by_size, flist) {
-  if ("subject" %in% by_size) return("subject")
-  if ("item" %in% by_size)
-    for (g in setdiff(by_size, "item")) if (.groups_crossed(flist[["item"]], flist[[g]])) return(g)
-  by_size[[1L]]
+# The grouping factors that play the subjects and the items, as c(subject = , item = ), the latter
+# left out when no factor can. `by_size` lists the candidates, the one with the most levels first.
+#
+# The factors named 'subject' and 'item' are those units. A nested factor has the name among its
+# variables, as 'subject:site' for (1 | site/subject), and it stands for the unit when no factor has
+# the name itself. Of several, the one with the fewest groups does, since the others divide it. A
+# factor that joins both units, such as 'subject:item', stands for neither by name. Without these
+# names, the largest factor is the subjects and the next one that crosses it the items. A factor
+# with the name of the items stays the items, however many levels it has, as long as another factor
+# crosses it. When none does, as in a by-item model, the items take the subjects' place.
+.unit_groups <- function(by_size, flist) {
+  holds <- function(unit) vapply(by_size, function(g) unit %in% .group_parts(g), logical(1))
+  own <- list(subject = by_size[holds("subject") & !holds("item")],
+              item = by_size[holds("item") & !holds("subject")])
+  free <- setdiff(by_size, unlist(own))
+  named <- function(unit) if (unit %in% by_size) unit else utils::tail(own[[unit]], 1L)
+  crossing <- function(g)
+    utils::head(Filter(function(h) .groups_crossed(flist[[g]], flist[[h]]), free), 1L)
+  subj <- named("subject")
+  itm <- named("item")
+  if (!length(subj)) {
+    subj <- if (length(itm)) crossing(itm) else free[[1L]]
+    if (!length(subj)) subj <- intersect(by_size, c(itm, free))[[1L]]
+    itm <- setdiff(itm, subj)
+  }
+  if (!length(itm) && !subj %in% own$item) itm <- crossing(subj)
+  c(subject = subj, item = itm)
 }
 
 # A name not already taken by a model-frame column, a grouping factor or an earlier factor.
@@ -659,18 +692,22 @@
 #' split a name with several underscores. A recognised product column is reported and re-keyed to
 #' `a:b`, and it contributes no factor or predictor of its own.
 #'
-#' Grouping factors named `subject` and `item` are used as they stand. Otherwise, the one with the
-#' most levels becomes `subject`, the largest remaining factor that is crossed with it becomes
-#' `item`, and every other grouping factor whose groups hold whole subjects or whole items becomes
-#' an extra `random` entry with the `over` and `n` fields that pilotr's additional grouping
-#' factors take, `over` being decided by which unit the factor partitions. A nested term such as
-#' `(1 | site/subject)` therefore gives subjects and an extra entry `site` over them. A term whose
-#' groups hold neither has no counterpart in a specification and is refused, such as
-#' `(1 | subject:item)`, or `(1 | subject:cond)` for a condition that varies within subjects. A
-#' random slope, `(1 + cond | subject)`, holds the variation of the latter, and the message
-#' proposes it. Any renaming is reported by a message and recorded in the `group_mapping` attribute
-#' of the result. When each subject saw only some of the items, the item unit gains a `per_subject`
-#' count, so that the recovered design keeps the partial crossing of the original.
+#' Grouping factors named `subject` and `item` are used as they stand. Where a model has no factor
+#' of one of these names, a nested factor that holds the name takes its place, such as `item:set`
+#' for `(1 | set/item)`, and of several, the one with the fewest groups. Without these names, the
+#' grouping factor with the most levels becomes `subject`, and the largest remaining factor that is
+#' crossed with it becomes `item`. Every other grouping factor whose groups hold whole subjects or
+#' whole items becomes an extra `random` entry with the `over` and `n` fields that pilotr's
+#' additional grouping factors take, `over` being decided by which unit the factor partitions. A
+#' nested term such as `(1 | site/subject)` therefore gives subjects and an extra entry `site` over
+#' them. Any renaming is reported by a message and recorded in the `group_mapping` attribute of the
+#' result. When each subject saw only some of the items, the item unit gains a `per_subject` count,
+#' so that the recovered design keeps the partial crossing of the original.
+#'
+#' A term whose groups hold neither whole subjects nor whole items has no counterpart in a
+#' specification and is refused. Beside `(1 | subject)`, that is the case of `(1 | subject:item)`,
+#' and of `(1 | subject:cond)` for a condition that varies within subjects. A random slope,
+#' `(1 + cond | subject)`, holds the variation of the latter, and the message proposes it.
 #'
 #' A specification simulates one observation for each combination of subject, item and level of the
 #' within factors. A pilot whose model has no random effects of items, such as
@@ -888,11 +925,9 @@ spec_from_model <- function(fit, name = NULL, seed = 1, n_subject = NULL, n_item
   vars <- .formula_variables(fit)
   units_only <- by_size[!vapply(by_size, .divides_only, logical(1), gnames = gnames,
                                 design = vars$design)]
-  subj <- .subject_group(units_only, flist)
-  rest <- setdiff(units_only, subj)
-  itm <- NULL
-  if ("item" %in% rest) itm <- "item"
-  else for (g in rest) if (.groups_crossed(flist[[subj]], flist[[g]])) { itm <- g; break }
+  unit_group <- .unit_groups(units_only, flist)
+  subj <- unit_group[["subject"]]
+  itm <- if ("item" %in% names(unit_group)) unit_group[["item"]]
   extras <- setdiff(by_size, c(subj, itm))
   # The unit that each additional grouping factor sorts into groups, its `over`.
   over <- vapply(extras, function(g) {
@@ -908,8 +943,6 @@ spec_from_model <- function(fit, name = NULL, seed = 1, n_subject = NULL, n_item
             if (length(renamed) > 1L) "s " else " ",
             paste(sprintf("'%s' onto '%s'", renamed, mapping[renamed]), collapse = ", "),
             ", because a specification names its units 'subject' and 'item'.")
-  unit_group <- c(subject = subj)
-  if (!is.null(itm)) unit_group["item"] <- itm
 
   # ---- units ----
   units <- list(subject = list(
