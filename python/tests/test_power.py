@@ -166,6 +166,34 @@ def test_the_estimates_of_an_interacting_factor_average_its_true_effect():
     assert r["type_s"] < 0.5
 
 
+def test_a_replicate_without_spread_in_either_group_counts():
+    # With a response in whole units and few subjects, a replicate in which each group has one
+    # value is near certain over hundreds of runs. The R twin stopped on it, and every replicate
+    # was lost. Its test-power-design.R holds the same design and values.
+    spec = _one_row_per_subject(n=8, effect=0.7)
+    spec["seed"] = 1
+    spec["fixed"]["intercept"] = 4
+    spec["response"].update(sigma=0.6, round=0)
+    r = power(spec, n_sims=300)
+    assert r["n_significant"] == 88
+    assert r["type_m"] == pytest.approx(1.712662, rel=1e-6)
+    greater = power(spec, n_sims=300, alternative="greater")
+    assert greater["n_significant"] == 128
+    assert greater["type_m"] == pytest.approx(1.590402, rel=1e-6)
+    assert power(spec, n_sims=300, alternative="less")["n_significant"] == 0
+
+    # Two groups with one value each: the difference is certain, and no difference is not
+    # significant. scipy called the second one significant for some values and group sizes, when
+    # the two means differed in their last digit.
+    same = _one_row_per_subject(n=15, effect=0)
+    same["fixed"]["intercept"] = 4.1
+    same["response"].update(sigma=0.005, round=1)
+    assert power(same, n_sims=4)["power"] == 0
+    same["fixed"]["coefficients"]["effect"] = 0.3
+    assert [power(same, n_sims=4, alternative=a)["power"]
+            for a in ("two.sided", "greater", "less")] == [1, 1, 0]
+
+
 def test_power_mixed_tests_a_null_effect_written_as_a_coefficient_of_0():
     # power_mixed() fits the model the specification implies, whose fixed part holds the
     # coefficients the specification lists, as in the R twin. A contrast without a coefficient is

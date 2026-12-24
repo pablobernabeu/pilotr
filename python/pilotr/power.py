@@ -193,9 +193,28 @@ def _power_replicate(seed, spec, fname, lev0, lev1, yname, alternative="two.side
     d = _simulate(dict(spec, seed=seed))
     g0 = [r[yname] for r in d.rows if r[fname] == lev0]
     g1 = [r[yname] for r in d.rows if r[fname] == lev1]
-    t = stats.ttest_ind(g1, g0, equal_var=True,
-                        alternative="two-sided" if alternative == "two.sided" else alternative)
-    return statistics.mean(g1) - statistics.mean(g0), t.pvalue
+    if min(g0) == max(g0) and min(g1) == max(g1):
+        p = _constant_groups_p(g1[0] - g0[0], alternative)
+    else:
+        p = stats.ttest_ind(
+            g1, g0, equal_var=True,
+            alternative="two-sided" if alternative == "two.sided" else alternative).pvalue
+    return statistics.mean(g1) - statistics.mean(g0), p
+
+
+def _constant_groups_p(difference, alternative):
+    """The p-value when neither group varies, as a rounded response in small groups can give.
+
+    It is the limit as the spread goes to 0. t is infinite when the groups differ, and it is
+    undefined, hence nan and not significant, when they do not. scipy's answer depends on how the
+    means are rounded, and R's ``t.test()`` stops on such data. Mirrors ``.constant_groups_p()``
+    in power.R.
+    """
+    if difference == 0:
+        return math.nan
+    if alternative == "two.sided" or (alternative == "greater") == (difference > 0):
+        return 0.0
+    return 1.0
 
 
 def power(spec, n_sims=1000, alpha=0.05, workers=1, alternative="two.sided"):
@@ -219,6 +238,10 @@ def power(spec, n_sims=1000, alpha=0.05, workers=1, alternative="two.sided"):
     subjects are split into two blocks in level order, and the second level holds ``N // 2``.
     With one subject at a level, the pooled variance rests on the other level alone, and with one
     at each it has no degree of freedom at all.
+
+    A rounded response can leave a small group without spread. When neither group has any, the t
+    statistic is taken as infinite if the groups differ, and the replicate as not significant if
+    they do not.
 
     A directional prediction calls for a one-sided test, which `alternative` selects. The
     estimate is the mean of the second level minus that of the first, whose true value is

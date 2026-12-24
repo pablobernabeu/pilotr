@@ -84,6 +84,10 @@ rest on the significant replicates alone, often a handful. Type S has a Wilson i
 because its standard error is zero whenever no sign is wrong. Type M has its standard error,
 the standard deviation of the exaggeration ratios over the square root of their number.
 
+A rounded response can leave a small group without spread. When neither group has any, the
+t statistic is taken as infinite if the groups differ, and the replicate as not significant if
+they do not.
+
 A directional prediction calls for a one-sided test, which \code{alternative} selects. The estimate
 is the mean of the second level minus that of the first, whose true value is \code{true_effect}.
 \code{"greater"} tests whether it is positive and \code{"less"} whether it is negative, by

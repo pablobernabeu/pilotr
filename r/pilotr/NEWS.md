@@ -68,6 +68,11 @@
   0, or an effect on a second contrast, was left out, so a true difference of
   0.2 could be given as -0.2, with a Type S error of 1.
 
+* `power_design()` counts a replicate in which neither group has any spread, as
+  a rounded response in small groups can give. One such replicate stopped the
+  whole run with 'data are essentially constant'. It is significant when the two
+  groups differ and not when they are equal.
+
 # pilotr 0.4.0
 
 ## Upgrading from the previous release (0.3.1)

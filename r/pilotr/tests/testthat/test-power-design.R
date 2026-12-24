@@ -132,3 +132,32 @@ test_that("the true effect takes in every coefficient on the factor, at the pred
   expect_lt(abs(r$mean_estimate - 0.2), 0.12)
   expect_lt(r$type_s, 0.5)
 })
+
+test_that("a replicate without spread in either group counts, and does not end the run", {
+  # With a response in whole units and few subjects, a replicate in which each group has one value
+  # is near certain over hundreds of runs. stats::t.test() stops on it, and every replicate was
+  # lost. The Python twin's test_power.py holds the same design and values.
+  spec <- build_spec(list(name = "d", seed = 1, design_kind = "between", factor_name = "g",
+                          lev1 = "a", lev2 = "b", n_subject = 8, intercept = 4, effect = 0.7,
+                          family = "gaussian", resp_name = "rating", sigma = 0.6))
+  spec$response$round <- 0
+  r <- power_design(spec, n_sims = 300)
+  expect_identical(r$n_significant, 88L)
+  expect_equal(r$type_m, 1.712662, tolerance = 1e-6)
+  greater <- power_design(spec, n_sims = 300, alternative = "greater")
+  expect_identical(greater$n_significant, 128L)
+  expect_equal(greater$type_m, 1.590402, tolerance = 1e-6)
+  expect_identical(power_design(spec, n_sims = 300, alternative = "less")$n_significant, 0L)
+
+  # Two groups with one value each: the difference is certain, and no difference is not
+  # significant. scipy called the second one significant for some values and group sizes, when the
+  # two means differed in their last digit.
+  same <- one_row_per_subject(n = 15, effect = 0)
+  same$fixed$intercept <- 4.1
+  same$response$sigma <- 0.005; same$response$round <- 1
+  p <- function(spec, ...) power_design(spec, n_sims = 4, ...)$power
+  expect_identical(p(same), 0)
+  same$fixed$coefficients$effect <- 0.3
+  expect_identical(c(p(same), p(same, alternative = "greater"), p(same, alternative = "less")),
+                   c(1, 1, 0))
+})

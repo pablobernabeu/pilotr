@@ -37,6 +37,10 @@
 #' because its standard error is zero whenever no sign is wrong. Type M has its standard error,
 #' the standard deviation of the exaggeration ratios over the square root of their number.
 #'
+#' A rounded response can leave a small group without spread. When neither group has any, the
+#' t statistic is taken as infinite if the groups differ, and the replicate as not significant if
+#' they do not.
+#'
 #' A directional prediction calls for a one-sided test, which `alternative` selects. The estimate
 #' is the mean of the second level minus that of the first, whose true value is `true_effect`.
 #' `"greater"` tests whether it is positive and `"less"` whether it is negative, by
@@ -248,6 +252,17 @@ power_design <- function(spec, n_sims = 1000, alpha = 0.05, workers = 1, cl = NU
   d <- simulate_design(s, validate = FALSE)
   g0 <- d[[yname]][d[[fname]] == lev0]
   g1 <- d[[yname]][d[[fname]] == lev1]
-  c(mean(g1) - mean(g0),
-    stats::t.test(g1, g0, var.equal = TRUE, alternative = alternative)$p.value)
+  p <- if (all(g0 == g0[1L]) && all(g1 == g1[1L]))
+    .constant_groups_p(g1[1L] - g0[1L], alternative)
+  else stats::t.test(g1, g0, var.equal = TRUE, alternative = alternative)$p.value
+  c(mean(g1) - mean(g0), p)
+}
+
+# The p-value when neither group varies, as a rounded response in small groups can give, from the
+# limit of t as the spread goes to 0. t is infinite when the groups differ, and it is undefined,
+# hence NaN and not significant, when they do not. t.test() stops on such data, and scipy's answer
+# depends on how the means are rounded. Mirrors _constant_groups_p() in power.py.
+.constant_groups_p <- function(difference, alternative) {
+  if (difference == 0) return(NaN)
+  if (alternative == "two.sided" || (alternative == "greater") == (difference > 0)) 0 else 1
 }

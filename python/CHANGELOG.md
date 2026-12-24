@@ -17,6 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the factor. An interaction with a predictor whose mean is not 0, or an effect
   on a second contrast, was left out, so a true difference of 0.2 could be given
   as -0.2, with a Type S error of 1.
+- `power` no longer counts a replicate as significant when neither group has any
+  spread and the two are equal, as a coarsely rounded response can give. scipy
+  returns a small p-value for some such replicates, and a design without an
+  effect could reach a power of 1.
 
 ## [0.4.0] - 2026-11-22
 
