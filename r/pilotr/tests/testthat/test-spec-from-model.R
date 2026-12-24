@@ -708,6 +708,62 @@ test_that("spec_from_model refuses the prior weights and the offset of a fit", {
   expect_equal(rec, suppressMessages(spec_from_model(plain)), tolerance = 1e-6)
 })
 
+test_that("neither the response nor a variable that only groups becomes a design column", {
+  skip_if_not_installed("lme4")
+  set.seed(3)
+  d <- expand.grid(item = 1:12, cond = factor(c("a", "b")), subject = 1:24)
+  d$site <- (d$subject - 1) %/% 6 + 1
+  d$rt <- exp(6 + 0.05 * (d$cond == "b") + rnorm(24, 0, 0.2)[d$subject] +
+                rnorm(12, 0, 0.1)[d$item] + rnorm(576, 0, 0.3))
+  read <- function(formula, data = d)
+    suppressMessages(spec_from_model(lme4::lmer(formula, data = data)))
+  # The model frame holds the transformed response as a column named 'log(rt)', which came back as
+  # a continuous predictor of its own.
+  rec <- read(log(rt) ~ cond + (1 | subject) + (1 | item))
+  expect_null(rec$predictors)
+  expect_identical(rec$response$name, "rt")
+  expect_identical(names(simulate_design(rec)), c("subject", "item", "cond", "rt"))
+
+  # (1 | site/subject) groups by 'site' and 'subject:site', and leaves 'subject' in the model frame,
+  # where it was read as a predictor, or as a factor of 24 levels.
+  for (id in c("subject", "participant")) for (as_id in list(identity, factor)) {
+    p <- d
+    p$subject <- NULL
+    p[[id]] <- as_id(d$subject)
+    rec <- read(stats::reformulate(c("cond", sprintf("(1 | site/%s)", id), "(1 | item)"), "rt"), p)
+    expect_identical(attr(rec, "column_kinds"), c(cond = "factor"))
+    expect_identical(rec$units, list(subject = list(n = 24L), item = list(n = 12L)))
+    expect_identical(names(rec$random), c("subject", "item", "site"))
+    expect_identical(rec$random$site[c("over", "n")], list(over = "subject", n = 4L))
+    expect_identical(names(simulate_design(rec)), c("subject", "item", "site", "cond", "rt"))
+  }
+  # A variable that groups and is a fixed effect too stays in the design.
+  d$site <- factor(d$site)
+  rec <- read(rt ~ site + cond + (1 | site:subject) + (1 | item))
+  expect_identical(attr(rec, "column_kinds"), c(site = "factor", cond = "factor"))
+  expect_identical(rec$factors[[1]]$between, "subject")
+})
+
+test_that("a grouping factor named item stays the items when it has the most levels", {
+  skip_if_not_installed("lme4")
+  # 30 items and 8 participants. The largest factor was taken as the subjects, which exchanged the
+  # two units, so that n_subject set the number of items.
+  set.seed(1)
+  d <- expand.grid(item = 1:30, cond = factor(c("a", "b")), participant = 1:8)
+  d$rt <- 600 + rnorm(8, 0, 50)[d$participant] + rnorm(30, 0, 20)[d$item] + rnorm(480, 0, 80)
+  fit <- lme4::lmer(rt ~ cond + (1 | participant) + (1 | item), data = d)
+  rec <- suppressMessages(spec_from_model(fit, n_subject = 60))
+  expect_identical(rec$units, list(subject = list(n = 60L), item = list(n = 30L)))
+  expect_identical(attr(rec, "group_mapping"), c(participant = "subject", item = "item"))
+  # A model whose other grouping factor sorts the items has no subjects, and its items take their
+  # place, as they did.
+  d$category <- (d$item - 1) %/% 6 + 1
+  fit <- suppressMessages(lme4::lmer(rt ~ cond + (1 | item) + (1 | category), data = d))
+  rec <- suppressMessages(spec_from_model(fit))
+  expect_identical(attr(rec, "group_mapping"), c(item = "subject", category = "category"))
+  expect_identical(rec$random$category[c("over", "n")], list(over = "subject", n = 5L))
+})
+
 test_that("spec_from_model refuses what it cannot read, saying what to do instead", {
   skip_if_not_installed("lme4")
   # No random effects: the part of a specification hardest to guess is missing.

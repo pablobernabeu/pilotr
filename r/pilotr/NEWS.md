@@ -10,6 +10,15 @@
   to refit the model, where it ignored both, so that `sigma` or the intercept
   of the specification was wrong and an offset could become a predictor.
 
+* `spec_from_model()` no longer reads a transformed response such as `log(rt)`
+  as a predictor of its own, and it accepts a nested term such as
+  `(1 | site/subject)`, whose variable `subject` it read as a design column, so
+  that the call stopped or gained a spurious factor or predictor.
+
+* `spec_from_model()` keeps a grouping factor named `item` as the items, as
+  documented, where one with more levels than the participants became the
+  subjects and the participants the items.
+
 # pilotr 0.4.0
 
 ## Upgrading from the previous release (0.3.1)

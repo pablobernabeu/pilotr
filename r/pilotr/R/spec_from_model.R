@@ -71,6 +71,29 @@
          "the same estimates.", call. = FALSE)
 }
 
+# The random-effects terms of a model formula, which are its `|` and `||` calls. lme4::findbars()
+# gives them too, but it warns from lme4 1.1-38, as .has_bars() notes.
+.random_terms <- function(x) {
+  if (!is.call(x)) return(list())
+  if (identical(x[[1L]], as.name("|")) || identical(x[[1L]], as.name("||"))) return(list(x))
+  unlist(lapply(as.list(x)[-1L], .random_terms), recursive = FALSE)
+}
+
+# The variables of a fit's formula by the part they play, each named as model.frame() names its
+# column. `design` holds those of the fixed effects and of the random slopes, and `grouping` those
+# of the grouping factors, such as 'site' and 'subject' for (1 | site/subject). A variable can be in
+# both, as 'site' is when it has a fixed effect too.
+.formula_variables <- function(fit) {
+  vars <- function(side) {
+    tt <- stats::terms(stats::as.formula(call("~", side)), allowDotAsName = TRUE)
+    vapply(as.list(attr(tt, "variables"))[-1L], deparse1, character(1))
+  }
+  random <- .random_terms(stats::formula(fit)[[3L]])
+  sides <- function(i) unlist(lapply(random, function(term) vars(term[[i]])))
+  list(design = unique(c(vars(stats::formula(fit, fixed.only = TRUE)[[3L]]), sides(2L))),
+       grouping = unique(sides(3L)))
+}
+
 # Every way `cn` could be split at its underscores into two or more parts, finest split first.
 #
 # model_data() writes an interaction key "a:b" as a product column "a_b", so recovering the key
@@ -193,6 +216,16 @@
 # crossed second factor can play the part of pilotr's item unit; a nested one is a coarser or
 # finer grouping and belongs in an extra `random` entry with its own `over` and `n`.
 .groups_crossed <- function(a, b) !.group_nested_in(a, b) && !.group_nested_in(b, a)
+
+# The grouping factor that plays the subjects: the one named `subject`, or else the one with the
+# most levels. A factor named `item` is the items, however many levels it has, as long as another
+# factor crosses it. When none does, as in a by-item model, the items take the subjects' place.
+.subject_group <- function(by_size, flist) {
+  if ("subject" %in% by_size) return("subject")
+  if ("item" %in% by_size)
+    for (g in setdiff(by_size, "item")) if (.groups_crossed(flist[["item"]], flist[[g]])) return(g)
+  by_size[[1L]]
+}
 
 # A name not already taken by a model-frame column, a grouping factor or an earlier factor.
 .unique_name <- function(nm, used) {
@@ -516,7 +549,8 @@
 #' most levels becomes `subject`, the largest remaining factor that is crossed with it becomes
 #' `item`, and every other grouping factor becomes an extra `random` entry with the `over` and
 #' `n` fields that pilotr's additional grouping factors take, `over` being decided by which unit
-#' the factor partitions. Any renaming is reported by a message and recorded in the
+#' the factor partitions. A nested term such as `(1 | site/subject)` therefore gives subjects and
+#' an extra entry `site` over them. Any renaming is reported by a message and recorded in the
 #' `group_mapping` attribute of the result. When each subject saw only some of the items, the
 #' item unit gains a `per_subject` count, so that the recovered design keeps the partial crossing
 #' of the original.
@@ -718,7 +752,7 @@ spec_from_model <- function(fit, name = NULL, seed = 1, n_subject = NULL, n_item
   # ---- grouping factors mapped onto the specification's units ----
   nlev <- vapply(gnames, function(g) nlevels(flist[[g]]), integer(1))
   by_size <- gnames[order(-nlev)]
-  subj <- if ("subject" %in% gnames) "subject" else by_size[[1L]]
+  subj <- .subject_group(by_size, flist)
   rest <- setdiff(by_size, subj)
   itm <- NULL
   if ("item" %in% rest) itm <- "item"
@@ -758,9 +792,14 @@ spec_from_model <- function(fit, name = NULL, seed = 1, n_subject = NULL, n_item
   }
 
   # ---- design columns, and the product columns among them ----
-  # An offset of zero, the only one not refused above, has a column in the model frame too.
+  # The model frame holds more than the design. Its first column is the response as the formula
+  # writes it, such as log(rt), and (1 | site/subject) puts 'subject' there beside the grouping
+  # factors 'site' and 'subject:site'. An offset of zero, the only one not refused above, has a
+  # column too.
+  vars <- .formula_variables(fit)
   offsets <- names(mf)[attr(attr(mf, "terms"), "offset")]
-  drop <- unique(c(yname, all.vars(lhs), gnames, offsets))
+  drop <- unique(c(yname, names(mf)[1L], all.vars(lhs), gnames, offsets,
+                   setdiff(vars$grouping, vars$design)))
   cols <- setdiff(names(mf), drop)
   cols <- cols[!grepl("^[(]", cols)]   # (weights) and (offset) are not design columns
   products <- list()

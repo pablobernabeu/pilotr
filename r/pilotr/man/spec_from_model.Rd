@@ -186,7 +186,8 @@ Grouping factors named \code{subject} and \code{item} are used as they stand. Ot
 most levels becomes \code{subject}, the largest remaining factor that is crossed with it becomes
 \code{item}, and every other grouping factor becomes an extra \code{random} entry with the \code{over} and
 \code{n} fields that pilotr's additional grouping factors take, \code{over} being decided by which unit
-the factor partitions. Any renaming is reported by a message and recorded in the
+the factor partitions. A nested term such as \code{(1 | site/subject)} therefore gives subjects and
+an extra entry \code{site} over them. Any renaming is reported by a message and recorded in the
 \code{group_mapping} attribute of the result. When each subject saw only some of the items, the
 item unit gains a \code{per_subject} count, so that the recovered design keeps the partial crossing
 of the original.
