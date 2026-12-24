@@ -663,6 +663,21 @@ server <- function(input, output, session) {
     writeLines(enc2utf8(text), con, sep = "", useBytes = TRUE)
   }
 
+  # The data as write.csv() writes them, in UTF-8 whatever the locale. write.csv() puts text into
+  # the session's encoding, where a C locale has only '<U+00E1>' for an accented letter. UTF-8
+  # bytes that are not marked as such pass through it unchanged.
+  write_data_download <- function(data, file) {
+    utf8_bytes <- function(x) {
+      x <- enc2utf8(as.character(x))
+      Encoding(x) <- "unknown"
+      x
+    }
+    text <- vapply(data, function(v) is.character(v) || is.factor(v), logical(1))
+    data[text] <- lapply(data[text], utf8_bytes)
+    names(data) <- utf8_bytes(names(data))
+    write.csv(data, file, row.names = FALSE)
+  }
+
   # ---- reproducible R script ----
   output$rscript <- renderText(generate_r_script(spec_req()))
   output$dl_script <- downloadHandler(
@@ -689,7 +704,7 @@ server <- function(input, output, session) {
     },
     content = function(file) {
       s <- last_sim()
-      if (is.null(s)) writeLines("", file) else write.csv(s$data, file, row.names = FALSE)
+      if (is.null(s)) writeLines("", file) else write_data_download(s$data, file)
     })
 
   # Keep the download links live even while their tab is hidden, so a click always works

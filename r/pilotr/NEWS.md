@@ -99,9 +99,10 @@
   elsewhere was misread, so the data had other labels. A script whose model has
   such letters in its names says in its header that it needs a UTF-8 locale.
 
-* The no-code app reads a pasted specification and writes its downloads as UTF-8
-  in every locale, and the examples save a specification with
-  `writeLines(spec_json(spec), file, useBytes = TRUE)` for the same reason.
+* The no-code app reads a pasted specification and writes its downloads, the data
+  included, as UTF-8 in every locale. For the same reason, the examples save a
+  specification with `writeLines(spec_json(spec), file, useBytes = TRUE)` and a
+  report with `writeLines(enc2utf8(report), file, sep = "", useBytes = TRUE)`.
 
 * `power_report()` gives the same decimals on Windows as on other systems and in
   Python. A rate that lies just above a tie, such as 13 of 400, was written as

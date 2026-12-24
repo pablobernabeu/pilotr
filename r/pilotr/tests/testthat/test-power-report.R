@@ -323,6 +323,17 @@ test_that("printing a report writes its Markdown and nothing else", {
   expect_identical(shown$value, rep)
 })
 
+test_that("a report saved as its help page says is UTF-8 in every locale", {
+  # cat() wrote 'm<U+00ED>nima' for an accented justification in a C locale.
+  why <- "Diferencia m\u00ednima de inter\u00e9s."
+  report <- power_report(fake_mixed(), justification = why)
+  f <- tempfile(fileext = ".md")
+  on.exit(unlink(f))
+  in_c_locale(writeLines(enc2utf8(report), f, sep = "", useBytes = TRUE))
+  expect_identical(read_utf8(f), enc2utf8(as.character(unclass(report))))
+  expect_true(grepl(why, read_utf8(f), fixed = TRUE))
+})
+
 test_that("the report is the same on every call", {
   expect_identical(power_report(fake_mixed(), solved = fake_solved(), null_result = fake_null()),
                    power_report(fake_mixed(), solved = fake_solved(), null_result = fake_null()))

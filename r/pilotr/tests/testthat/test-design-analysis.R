@@ -204,14 +204,6 @@ test_that("a posterior density of zero at the null is the strongest evidence for
   expect_identical(decide(Inf, clear)$bf_effect, NA_real_)
 })
 
-# Run `code` in the C locale, as a batch job often does, and restore the session's own.
-in_c_locale <- function(code) {
-  old <- Sys.getlocale("LC_CTYPE")
-  on.exit(suppressWarnings(Sys.setlocale("LC_CTYPE", old)))
-  if (!nzchar(suppressWarnings(Sys.setlocale("LC_CTYPE", "C")))) skip("no C locale to set")
-  force(code)
-}
-
 test_that("a script holds the same letters whatever the locale it is written and run in", {
   # A C locale wrote 'f<U+00E1>cil' for the level 'f\u00e1cil' without a warning, so the saved
   # script simulated other labels, and a correct one was misread when it ran in that locale. The

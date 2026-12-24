@@ -81,8 +81,9 @@
 #'   or an interval, which the report states. It applies to a precision result alone.
 #' @param ... Ignored, present for consistency with the generic.
 #' @return A character string of class `pilotr_report` holding the Markdown, which ends in a
-#'   newline. Printing it shows the text, and `cat(report, file = "justification.md")` saves it.
-#'   The same arguments always give the same text.
+#'   newline. Printing it shows the text, and
+#'   `writeLines(enc2utf8(report), "justification.md", sep = "", useBytes = TRUE)` saves it as UTF-8
+#'   in every locale. The same arguments always give the same text.
 #' @references Lakens, D. (2022). Sample size justification. \emph{Collabra: Psychology}, 8(1),
 #'   33267. \doi{10.1525/collabra.33267}
 #'

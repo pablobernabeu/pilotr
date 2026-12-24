@@ -481,6 +481,21 @@ server <- function(input, output, session) {
     writeLines(enc2utf8(text), con, sep = "", useBytes = TRUE)
   }
 
+  # The data as write.csv() writes them, in UTF-8 whatever the locale. write.csv() puts text into
+  # the session's encoding, where a C locale has only '<U+00E1>' for an accented letter. UTF-8
+  # bytes that are not marked as such pass through it unchanged.
+  write_data_download <- function(data, file) {
+    utf8_bytes <- function(x) {
+      x <- enc2utf8(as.character(x))
+      Encoding(x) <- "unknown"
+      x
+    }
+    text <- vapply(data, function(v) is.character(v) || is.factor(v), logical(1))
+    data[text] <- lapply(data[text], utf8_bytes)
+    names(data) <- utf8_bytes(names(data))
+    write.csv(data, file, row.names = FALSE)
+  }
+
   # A download is named after the specification it holds, with "design" standing in for an empty
   # name, as in the browser build. The specification and script downloads took the Design name
   # box, so a pasted specification was saved under the name in that box, and an emptied box named
@@ -751,7 +766,7 @@ server <- function(input, output, session) {
       s <- sim()$spec
       paste0(file_stem(s$name), "_seed", format(s$seed, scientific = FALSE), ".csv")
     },
-    content = function(file) write.csv(sim()$data, file, row.names = FALSE))
+    content = function(file) write_data_download(sim()$data, file))
 }
 
 shinyApp(ui, server)

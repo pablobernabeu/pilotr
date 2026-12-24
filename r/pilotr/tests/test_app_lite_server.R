@@ -178,8 +178,8 @@ testServer(app = stage, {
         "browser app: a pasted three-level design plots its three groups")
 })
 
-# A specification file is UTF-8 whatever the locale. In a C locale, the app staged a pasted
-# specification and wrote its downloads with '<U+00E1>' for an accented letter.
+# A specification file and the data are UTF-8 whatever the locale. In a C locale, the app staged a
+# pasted specification and wrote its downloads with '<U+00E1>' for an accented letter.
 testServer(app = stage, {
   do.call(session$setInputs, start_inputs)
   labels <- c("f\u00e1cil", "dif\u00edcil")
@@ -190,10 +190,14 @@ testServer(app = stage, {
   suppressWarnings(Sys.setlocale("LC_CTYPE", "C"))
   got <- tryCatch({
     session$setInputs(use_pasted = TRUE, pasted = accented, simulate = 1)
-    load_spec(output$dl_spec)
+    list(spec = load_spec(output$dl_spec), data = readLines(output$dl_data, encoding = "UTF-8"))
   }, error = function(e) NULL, finally = suppressWarnings(Sys.setlocale("LC_CTYPE", locale)))
-  check(identical(unlist(got$factors[[1]]$levels)[1:2], labels),
+  check(identical(unlist(got$spec$factors[[1]]$levels)[1:2], labels),
         "browser app: a pasted specification keeps its accented labels in a C locale")
+  data <- simulate_design(got$spec)
+  check(all(labels %in% data[[got$spec$factors[[1]]$name]]) &&
+          identical(got$data, enc2utf8(csv_lines(data))),
+        "browser app: the data download keeps them too, and is otherwise what write.csv() gives")
 })
 
 # Counterbalanced lists, offered for a within design with items, write the specification 0.4 field.
