@@ -523,8 +523,8 @@ spec_json <- function(spec) {
 #' be left to R's own parser. On a build without long-double arithmetic, such as R on Apple
 #' silicon, that parser can read a 17-digit decimal one unit in the last place away. `deparse()`
 #' is no alternative either, since it prints 15 significant digits and `deparse(1/3)` reads back
-#' as a different double. Letters beyond ASCII are written as JSON's `\u` escapes, which
-#' [load_spec()] reads as those letters whatever the locale the script runs in.
+#' as a different double. Letters beyond ASCII are written as JSON escapes, which [load_spec()]
+#' reads as those letters whatever the locale the script runs in.
 #'
 #' @param spec A design specification (list), as produced by [build_spec()], or the path of a
 #'   specification file for [load_spec()] to read.

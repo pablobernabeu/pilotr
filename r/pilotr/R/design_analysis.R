@@ -545,7 +545,7 @@
 #' @param file Optional path. When given, the script is also written there, byte for byte
 #'   with LF line endings and a single trailing newline on every platform, and returned
 #'   invisibly. The file is UTF-8 whatever the locale, and the embedded specification holds
-#'   letters beyond ASCII as `\u` escapes, so the script reads the same labels in a C locale. With
+#'   letters beyond ASCII as JSON escapes, so the script reads the same labels in a C locale. With
 #'   such letters in the name of a coefficient, a grouping factor or the response, which the model
 #'   has to hold as they are, it runs only in a UTF-8 locale, as its header then says.
 #' @return A length-one character string holding the emitted script, invisibly when `file` is given.
