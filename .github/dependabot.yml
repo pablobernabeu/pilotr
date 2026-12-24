@@ -23,6 +23,12 @@ updates:
       # Copilot; until then a major bump here is noise.
       - dependency-name: "actions/ai-inference"
         update-types: ["version-update:semver-major"]
+    # The r-lib actions are released together, so one pull request updates them
+    # all.
+    groups:
+      r-lib-actions:
+        patterns:
+          - "r-lib/actions/*"
 
   - package-ecosystem: "pip"
     directory: "/python"
