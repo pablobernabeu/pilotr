@@ -318,3 +318,18 @@ def test_a_swept_coefficient_named_effect_is_not_taken_for_the_focal_effect():
              for r in curve]
     assert solve_curve(named, target=0.8, x="size", effect="effect",
                        transform="identity")["value"] == s["value"]
+
+
+def test_a_record_that_leaves_out_a_missing_rate_is_dropped():
+    # R's jsonlite::toJSON() leaves an NA out of a record, where a null was expected, so a curve
+    # whose smallest sample gave no fit had no 'power' in its first record. The solver then found
+    # no rate column, or raised KeyError when the record came later.
+    rates = [(20, 0.3), (40, 0.5), (80, 0.75), (160, 0.95)]
+    full = [{"n_subject": n, "power": p, "n_returned": 100} for n, p in rates]
+    solved = target_n(full)
+    assert solved["n"] == 92
+    none = {"n_subject": 4, "n_returned": 0}
+    assert target_n([none] + full) == target_n(full[:2] + [none] + full[2:]) == solved
+    # A focal effect and a replicate count can be left out in the same way.
+    tagged = [dict(r, effect="cond") for r in full]
+    assert target_n([none, {"n_subject": 10, "power": 0.2}] + tagged, effect="cond") == solved

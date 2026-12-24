@@ -92,6 +92,14 @@ CASES = [
                   {"items": 32, "power": 0.80, "n_sims": 300},
                   {"items": 64, "power": 0.93, "n_sims": 300}],
         "target": 0.75, "transform": "log", "level": 0.9}),
+    # A record without a rate, as jsonlite writes a row whose rate is NA.
+    ("rate_left_out", {
+        "curve": [{"n_subject": 4, "n_returned": 0},
+                  {"n_subject": 20, "power": 0.3, "n_returned": 100},
+                  {"n_subject": 40, "power": 0.5, "n_returned": 100},
+                  {"n_subject": 80, "power": 0.75, "n_returned": 100},
+                  {"n_subject": 160, "power": 0.95, "n_returned": 100}],
+        "target": 0.8, "transform": "sqrt", "level": 0.95}),
     # A sweep of the coefficient called 'effect', whose focal effects are in the other column.
     ("focal_effect_by_name", {
         "curve": [{"effect": e, "param": name, "p_meaningful": p, "n_returned": 200}
@@ -156,8 +164,8 @@ src <- args[1]
 for (f in sort(list.files(src, pattern = "[.]R$", full.names = TRUE))) source(f)
 cases <- jsonlite::fromJSON(args[2], simplifyDataFrame = FALSE)
 out <- lapply(cases, function(cs) {
-  curve <- do.call(rbind, lapply(cs$curve, function(row)
-    as.data.frame(row, stringsAsFactors = FALSE)))
+  # Read as a user reads a curve, so that a field left out of a record is NA in its row.
+  curve <- jsonlite::fromJSON(jsonlite::toJSON(cs$curve, auto_unbox = TRUE, digits = NA))
   res <- tryCatch(
     target_n(curve, target = cs$target, transform = cs$transform, level = cs$level,
              effect = cs$effect),

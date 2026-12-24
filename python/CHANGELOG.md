@@ -24,6 +24,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `solve_curve` and `target_n` look for a focal effect past a leading column of
   swept values called `effect`, as R's `sweep_spec()` writes for a coefficient
   of that name. They looked among the swept values and stopped.
+- `solve_curve` and `target_n` drop a record that has no rate, as they drop one
+  whose rate is null. R's `jsonlite` leaves a missing rate out of its record, and
+  such a curve stopped them with 'no decision-rate column' or a `KeyError`.
 
 ## [0.4.0] - 2026-11-22
 
