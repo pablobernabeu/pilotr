@@ -28,9 +28,9 @@
 * `spec_from_model()` reads the contrasts a model was fitted with, including
   those given by the `contrasts` argument or option. It read the coding of the
   data column, so a 0/1 factor fitted with `contr.sum` came back with half its
-  effect and the opposite sign, and other factors stopped the call. A factor
-  whose random slope has another coding than its fixed effect, as the argument
-  gives it, is refused, with advice to set the coding on the column.
+  effect and the opposite sign, and other factors stopped the call. The argument
+  leaves random slopes with the coding of the column, so a factor whose slope is
+  coded differently is refused, with advice to set the coding on the column.
 
 * `spec_from_model()` carries the repeated trials of a pilot whose model has no
   random effects of items, as an item unit that counts the trials in each cell.
