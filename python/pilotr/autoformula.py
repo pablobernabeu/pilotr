@@ -12,7 +12,7 @@ contrast and product columns, bit for bit.
 """
 
 from __future__ import annotations
-import math, unicodedata
+import math, numbers, unicodedata
 from .simulate import Dataset, _as_spec
 
 # The random-effects structures of model_formula(), named as in the R twin, whose default is the
@@ -190,6 +190,26 @@ def _log(x):
     return -math.inf if x == 0 else math.nan
 
 
+def _level_index(value, position):
+    """The index of a label among a factor's levels, or None for one that is missing or unknown.
+
+    The levels are text, but a label can come back from a CSV file as a number or a boolean. It is
+    then compared as text, first as Python writes it and then as R does, whose ``match()`` compares
+    the two in this way: with up to 15 significant digits, or as TRUE and FALSE.
+    """
+    i = position.get(value)
+    if i is not None or isinstance(value, str):
+        return i
+    text = str(value)
+    if text in ("True", "False"):
+        r_text = text.upper()
+    elif isinstance(value, numbers.Real) and value == value:
+        r_text = "%.15g" % value
+    else:
+        return None
+    return position.get(text, position.get(r_text))
+
+
 def model_data(spec, dataset):
     """The modelling data for a simulated data set, as the R package's ``model_data()`` builds it.
 
@@ -213,7 +233,8 @@ def model_data(spec, dataset):
         an unrecognised field is an error, even in a dict that `load_spec` read leniently.
     dataset : Dataset or pandas.DataFrame
         A data set simulated from `spec`, as `simulate` returns it, or a DataFrame with its columns.
-        A DataFrame is copied, so the one given is left as it was.
+        A DataFrame is copied, so the one given is left as it was. Labels that `pandas.read_csv`
+        turned into numbers or booleans, such as ``1`` for ``"1"``, are matched to their levels.
 
     Returns
     -------
@@ -255,7 +276,7 @@ def _model_data(spec, dataset):
     index = []
     for f in factors:
         position = {level: i for i, level in enumerate(f["levels"])}
-        index.append([position.get(v) for v in d[f["name"]]])
+        index.append([_level_index(v, position) for v in d[f["name"]]])
     for f, idx in zip(factors, index):
         for col, values in f["contrasts"].items():
             d[col] = [math.nan if i is None else float(values[i]) for i in idx]

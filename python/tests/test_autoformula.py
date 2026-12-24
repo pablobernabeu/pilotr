@@ -194,6 +194,39 @@ def test_a_contrast_named_after_its_own_factor_leaves_no_later_column_empty(pd):
     assert d["cond2"].tolist() == [[1.0, -2.0, 1.0][position[v]] for v in labels]
 
 
+@pytest.mark.parametrize("levels", [
+    ["1", "2"], ["0.5", "1"], ["10", "2.5"], ["TRUE", "FALSE"], ["True", "False"],
+    ["100000", "0.1"], ["-1", "1e-05"]])
+def test_model_data_matches_labels_that_a_csv_file_gave_back_as_numbers(pd, levels, tmp_path):
+    # pandas reads a column of labels such as '1' and '2' as numbers, and 'TRUE' and 'FALSE' as
+    # booleans. None matched its level, and every contrast column was nan without a warning. R's
+    # match() compares them as text.
+    from pilotr import model_data
+    spec = {
+        "spec_version": "0.3", "name": "labels", "seed": 4, "units": {"subject": {"n": 3}},
+        "factors": [{"name": "f", "levels": levels, "contrasts": {"u": [-0.5, 0.5]},
+                     "vary_within": ["subject"]}],
+        "fixed": {"intercept": 0, "coefficients": {"u": 1}}, "random": {},
+        "response": {"family": "gaussian", "name": "y", "sigma": 1},
+    }
+    path = str(tmp_path / "sim.csv")
+    data = simulate(spec)
+    data.to_csv(path)
+    d = pd.read_csv(path)
+    assert not isinstance(d["f"][0], str)
+    assert model_data(spec, d)["u"].tolist() == [-0.5, 0.5] * 3
+    # A missing label turns whole numbers into floats, and stays missing.
+    d["f"] = d["f"].astype(object).where(d.index != 1)
+    if levels == ["1", "2"]:
+        d["f"] = d["f"].astype(float)
+    u = model_data(spec, d)["u"].tolist()
+    assert math.isnan(u[1])
+    assert u[:1] + u[2:] == [-0.5, -0.5, 0.5, -0.5, 0.5]
+    # A number that is no level is not taken for one.
+    d["f"] = 7
+    assert all(math.isnan(v) for v in model_data(spec, d)["u"])
+
+
 def test_model_data_takes_a_data_frame_and_leaves_it_as_it_was(pd):
     from pilotr import model_data
     spec = pilotr_example("crossed_mixed_rt")
