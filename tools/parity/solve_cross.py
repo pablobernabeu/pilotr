@@ -19,7 +19,8 @@ The largest disagreement measured across the cases below is about 5e-15, so the 
 sits some five orders of magnitude above it, which leaves headroom for a third platform's
 libm without admitting anything a reader could act on. A logic error would show as a
 differing refusal message, a differing column, or a discrepancy many orders of magnitude
-larger, all of which still fail.
+larger, all of which still fail. So does a fault that both engines share when it makes them
+refuse a curve that they should solve, or solve one that they should refuse.
 
 The curves are fixed tables written into this file rather than simulated, so that the check
 tests the solver alone and cannot be disturbed by a change to the generative core.
@@ -110,7 +111,8 @@ CASES = [
 
 # Inputs that solve_curve() refuses, so that the two engines are checked to refuse the same
 # things with the same words rather than only to agree when they succeed. They cover a selection
-# of its refusals.
+# of its refusals. TEXTS gives words that a refusal has to hold, where a fault could give the same
+# refusal for another reason.
 REFUSALS = [
     ("target_out_of_range", {
         "curve": CASES[0][1]["curve"], "target": 1.2, "transform": "sqrt", "level": 0.95}),
@@ -152,6 +154,7 @@ REFUSALS = [
         "curve": CASES[-1][1]["curve"], "target": 0.8, "transform": "identity", "level": 0.95,
         "effect": "cond"}),
 ]
+TEXTS = {"no_such_focal_effect": "It holds: effect, other."}
 
 # The fields compared. The strings have to match exactly; the numbers are compared relatively.
 NUMERIC = ("value", "lo", "hi", "se", "dispersion", "intercept", "slope", "x_min", "x_max",
@@ -204,6 +207,7 @@ def _python(case):
 
 def main() -> int:
     cases = CASES + REFUSALS
+    refusals = {name for name, _ in REFUSALS}
     r_out = _run_r(cases)
     failures = 0
     worst = 0.0
@@ -215,12 +219,22 @@ def main() -> int:
             print("%-28s %-10s %s" % (name, "DIFFERS", "one engine refused and the other did not"))
             failures += 1
             continue
+        if ("error" in rr) != (name in refusals):
+            print("%-28s %-10s %s" % (
+                name, "WRONG", "both engines solved an input that they should refuse"
+                if name in refusals else
+                "both engines refused a curve that they should solve: " + rr["error"]))
+            failures += 1
+            continue
         if "error" in rr:
-            same = rr["error"] == pr["error"]
-            print("%-28s %-10s %s" % (name, "ok" if same else "DIFFERS",
-                                      "refusal text identical" if same else
-                                      "R=%s\n%39sPy=%s" % (rr["error"], "", pr["error"])))
-            failures += 0 if same else 1
+            if rr["error"] != pr["error"]:
+                verdict, detail = "DIFFERS", "R=%s\n%39sPy=%s" % (rr["error"], "", pr["error"])
+            elif TEXTS.get(name, "") not in rr["error"]:
+                verdict, detail = "WRONG", "the refusal lacks '%s': %s" % (TEXTS[name], rr["error"])
+            else:
+                verdict, detail = "ok", "refusal text identical"
+            print("%-28s %-10s %s" % (name, verdict, detail))
+            failures += verdict != "ok"
             continue
         worst_here = 0.0
         detail = []
