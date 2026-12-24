@@ -199,6 +199,43 @@
   all(n_levels(pair) == 1L) && all(n_levels(subj) >= 2L) && all(n_levels(item) >= 2L)
 }
 
+# The cell of the design that each of the pilot's rows falls in, `columns` being the units and the
+# factors that vary within them. A specification simulates one row per cell.
+.row_cells <- function(columns)
+  do.call(paste, lapply(unname(columns), function(v) match(v, unique(v))))
+
+# The message saying how the repeated trials of a pilot without random items were carried over, as
+# `trials` in each cell. The counts per cell, `counts`, are reported when they differ, since a
+# specification gives every cell as many trials.
+.trials_message <- function(per_subject, trials, n_cells, counts) {
+  paste0("spec_from_model() found about ", .sig3(per_subject), " observations per subject, so ",
+         "units.item carries ", trials, " trials for each",
+         if (n_cells > 1) paste0(" of the ", n_cells, " cells of the within factors"),
+         if (min(counts) < max(counts))
+           paste0(", as many in each, where the pilot's cells held from ", min(counts), " to ",
+                  max(counts)),
+         ". The pilot's model has no random effects of items, and neither have these trials.")
+}
+
+# The warning for repeated trials that the specification does not carry, a warning because the power
+# computed from it is too low and nothing downstream would show it. `items` says whether the model
+# has items and `taken` whether it uses the name 'item' for something else. Averaging keeps the
+# precision of the pilot, since the residual variance of a mean is that of one trial divided by
+# their number. It would lose a predictor that changes within a cell (`varying`).
+.trials_warning <- function(counts, items, taken, varying) {
+  paste0("spec_from_model(): the pilot holds several observations per cell of its design (",
+         sum(counts), " observations in ", length(counts), " cells), but the returned ",
+         "specification simulates one, so the power computed from it is too low.",
+         if (items) " A specification has no field for repeated trials of an item.",
+         if (taken)
+           paste0(" A specification holds repeated trials as units named 'item', a name that the ",
+                  "pilot's model uses already. To plan them, rename 'item' in the pilot's data, ",
+                  "refit the model and call spec_from_model() again.")
+         else if (!varying)
+           paste0(" To plan the pilot's observations, average those of each cell in its data, so ",
+                  "that each row holds a mean, and refit the model."))
+}
+
 # One value of `v` per level of `g`, for a unit-level variable whose moments are wanted per
 # unit. Averaging over rows would weight a unit by how many rows it contributed,
 # which distorts the mean and the standard deviation of an unbalanced design.
@@ -633,6 +670,21 @@
 #' of the result. When each subject saw only some of the items, the item unit gains a `per_subject`
 #' count, so that the recovered design keeps the partial crossing of the original.
 #'
+#' A specification simulates one observation for each combination of subject, item and level of the
+#' within factors. A pilot whose model has no random effects of items, such as
+#' `lmer(rt ~ cond + (1 | subject))`, often has many trials per subject and condition, and its
+#' residual standard deviation is that of one trial. The returned specification then carries them
+#' as an item unit without random effects, whose `n` is the number of trials in each cell, and a
+#' message reports it. The simulated data number the trials in a column `item`, and a change to
+#' `units$item$n` in the returned specification plans another number. Each cell gets as many
+#' trials, which keeps the median subject's number of observations. Where a condition was rarer
+#' than another in the pilot, power therefore comes out too high for a study that keeps it rare.
+#' Repeated trials are not carried when the model has items, since no field of a specification
+#' holds several observations of an item in one cell, or when it uses the name `item` for another
+#' term. A warning then says so, because the power computed from one observation per cell is too
+#' low. Averaging the observations of each cell before the model is fitted plans the pilot's
+#' design, since the residual standard deviation is then that of the mean.
+#'
 #' A factor that varies within both units is crossed with every subject-item pair unless it sets
 #' `counterbalance`, a field of specification version 0.4. A pilot run in counterbalanced lists,
 #' as priming studies usually are, showed each subject each item at one level only. The levels
@@ -698,8 +750,9 @@
 #'   levels the fit had, and is normally raised above it, since a specification is read off a pilot
 #'   fit to plan a larger study.
 #' @param n_item Number of items, treated the same way as `n_subject`. An error when the model
-#'   has no second crossed grouping factor to act as items, because there is then no item unit to
-#'   resize.
+#'   has no second crossed grouping factor to act as items, because there are then no items to
+#'   resize. The repeated trials of such a pilot are counted in `units$item$n` of the result (see
+#'   Details).
 #' @param family The response family of the returned specification. `NULL`, the default, gives
 #'   `"gaussian"`, which is what a `lmer` fit is on the scale it was fitted on. A single string
 #'   names another family, and a list such as
@@ -875,7 +928,7 @@ spec_from_model <- function(fit, name = NULL, seed = 1, n_subject = NULL, n_item
     }
   } else if (!is.null(n_item)) {
     stop("`n_item` was supplied, but this model has no second crossed grouping factor to treat ",
-         "as items, so there is no item unit to resize.", call. = FALSE)
+         "as items, so there are no items to resize.", call. = FALSE)
   }
 
   # ---- design columns, and the product columns among them ----
@@ -906,6 +959,9 @@ spec_from_model <- function(fit, name = NULL, seed = 1, n_subject = NULL, n_item
   # column holds two numbers, as a -0.5/0.5 column `cond` becomes the factor `cond_level`.
   rotated <- integer(0)
   rotated_factor <- character(0)
+  # The number of levels of each factor that varies within every unit, whose cells the
+  # specification crosses.
+  within <- integer(0)
   is_rotated <- function(v, const)
     !length(const) && !is.null(itm) && .counterbalanced(v, flist[[subj]], flist[[itm]])
   for (cn in design_cols) {
@@ -922,6 +978,7 @@ spec_from_model <- function(fit, name = NULL, seed = 1, n_subject = NULL, n_item
         list(name = cn, levels = levels(f), contrasts = contr), .placement(const, unit_group))
       used <- c(used, names(contr))
       kinds[cn] <- "factor"
+      if (!length(const)) within[cn] <- nlevels(f)
       if (is_rotated(v, const)) {
         rotated[cn] <- nlevels(f)
         rotated_factor[cn] <- cn
@@ -939,6 +996,7 @@ spec_from_model <- function(fit, name = NULL, seed = 1, n_subject = NULL, n_item
              contrasts = stats::setNames(list(as.numeric(vals)), cn)),
         .placement(const, unit_group))
       kinds[cn] <- "factor"
+      if (!length(const)) within[cn] <- 2L
       if (is_rotated(v, const)) {
         rotated[cn] <- 2L
         rotated_factor[cn] <- fname
@@ -971,6 +1029,38 @@ spec_from_model <- function(fit, name = NULL, seed = 1, n_subject = NULL, n_item
                           vapply(names(products), .spec_key, character(1),
                                  products = products)), collapse = ", "), ".")
   factors <- .combine_between(factors, c(used, yname))
+  # Every name the specification gives to a column besides the units' own.
+  taken <- c(mapping, yname, vapply(factors, function(f) f[["name"]], character(1)),
+             unlist(lapply(factors, function(f) names(f[["contrasts"]]))),
+             vapply(predictors, function(p) p[["name"]], character(1)))
+
+  # ---- repeated trials ----
+  # The specification simulates one row per subject, item and combination of the within factors'
+  # levels. A model without random items often comes from a pilot with many trials per cell, whose
+  # residual standard deviation is that of one trial, so one row per cell would lose most of the
+  # pilot's precision. An item unit without random effects is a count of trials, and it carries
+  # them, unless the model gives the name 'item' to something else. Their number keeps the
+  # observations of the median subject, over the cells that the specification crosses.
+  cells <- .row_cells(c(list(flist[[subj]]), if (!is.null(itm)) list(flist[[itm]]),
+                        lapply(names(within), function(cn) mf[[cn]])))
+  counts <- as.vector(table(cells))
+  if (any(counts > 1L)) {
+    per_subject <- stats::median(table(flist[[subj]]))
+    trials <- as.integer(floor(per_subject / prod(within) + 0.5))
+    named_item <- is.null(itm) && trials > 1L && "item" %in% taken
+    if (is.null(itm) && trials > 1L && !named_item) {
+      units$item <- list(n = trials)
+      factors <- lapply(factors, function(f) {
+        if (!is.null(f[["vary_within"]])) f[["vary_within"]] <- c("subject", "item")
+        f
+      })
+      message(.trials_message(per_subject, trials, prod(within), counts))
+    } else {
+      varying <- !all(vapply(preds, function(cn) .constant_within(mf[[cn]], cells), logical(1)))
+      warning(.trials_warning(counts, items = !is.null(itm), taken = named_item, varying = varying),
+              call. = FALSE)
+    }
+  }
 
   # ---- fixed effects ----
   fe <- lme4::fixef(fit)
@@ -1052,10 +1142,7 @@ spec_from_model <- function(fit, name = NULL, seed = 1, n_subject = NULL, n_item
   # `list`, which no other column may share. A pilot whose model has a term of that name, as when
   # the list is fitted beside the condition, stays crossed too, since validation would refuse it.
   partial <- !is.null(units[["item"]][["per_subject"]])
-  list_taken <- "list" %in% c(names(random), yname,
-                              vapply(factors, function(f) f[["name"]], character(1)),
-                              unlist(lapply(factors, function(f) names(f[["contrasts"]]))),
-                              vapply(predictors, function(p) p[["name"]], character(1)))
+  list_taken <- "list" %in% taken
   set_field <- length(rotated) > 0L && counterbalance && !partial && !list_taken
   if (set_field)
     for (k in seq_along(factors))

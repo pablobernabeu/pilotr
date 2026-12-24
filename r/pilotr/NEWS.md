@@ -32,6 +32,13 @@
   whose random slope has another coding than its fixed effect, as the argument
   gives it, is refused, with advice to set the coding on the column.
 
+* `spec_from_model()` carries the repeated trials of a pilot whose model has no
+  random effects of items, as an item unit that counts the trials in each cell.
+  It dropped them without a word, so a pilot of 20 trials per subject and
+  condition came back with one and power was far too low. Where a specification
+  cannot hold the trials, as when the model has items, a warning says that they
+  are not carried and how to plan them.
+
 # pilotr 0.4.0
 
 ## Upgrading from the previous release (0.3.1)

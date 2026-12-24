@@ -32,8 +32,9 @@ levels the fit had, and is normally raised above it, since a specification is re
 fit to plan a larger study.}
 
 \item{n_item}{Number of items, treated the same way as \code{n_subject}. An error when the model
-has no second crossed grouping factor to act as items, because there is then no item unit to
-resize.}
+has no second crossed grouping factor to act as items, because there are then no items to
+resize. The repeated trials of such a pilot are counted in \code{units$item$n} of the result (see
+Details).}
 
 \item{family}{The response family of the returned specification. \code{NULL}, the default, gives
 \code{"gaussian"}, which is what a \code{lmer} fit is on the scale it was fitted on. A single string
@@ -197,6 +198,21 @@ random slope, \code{(1 + cond | subject)}, holds the variation of the latter, an
 proposes it. Any renaming is reported by a message and recorded in the \code{group_mapping} attribute
 of the result. When each subject saw only some of the items, the item unit gains a \code{per_subject}
 count, so that the recovered design keeps the partial crossing of the original.
+
+A specification simulates one observation for each combination of subject, item and level of the
+within factors. A pilot whose model has no random effects of items, such as
+\code{lmer(rt ~ cond + (1 | subject))}, often has many trials per subject and condition, and its
+residual standard deviation is that of one trial. The returned specification then carries them
+as an item unit without random effects, whose \code{n} is the number of trials in each cell, and a
+message reports it. The simulated data number the trials in a column \code{item}, and a change to
+\code{units$item$n} in the returned specification plans another number. Each cell gets as many
+trials, which keeps the median subject's number of observations. Where a condition was rarer
+than another in the pilot, power therefore comes out too high for a study that keeps it rare.
+Repeated trials are not carried when the model has items, since no field of a specification
+holds several observations of an item in one cell, or when it uses the name \code{item} for another
+term. A warning then says so, because the power computed from one observation per cell is too
+low. Averaging the observations of each cell before the model is fitted plans the pilot's
+design, since the residual standard deviation is then that of the mean.
 
 A factor that varies within both units is crossed with every subject-item pair unless it sets
 \code{counterbalance}, a field of specification version 0.4. A pilot run in counterbalanced lists,

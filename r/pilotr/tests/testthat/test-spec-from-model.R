@@ -836,14 +836,16 @@ test_that("spec_from_model reads the contrasts that the model was fitted with", 
   }
   # With the levels 0 and 1, the column 'primed1' of sum coding was read with treatment coding,
   # which halved the effect and turned its sign round. Other levels stopped the call.
-  f <- rt ~ primed + (1 | subject) + (1 | item)
-  rec <- same_means(lme4::lmer(f, data = d, contrasts = list(primed = "contr.sum")))
+  two <- d[d$size == "s", ]
+  rec <- same_means(lme4::lmer(rt ~ primed + (1 | subject) + (1 | item), data = two,
+                               contrasts = list(primed = "contr.sum")))
   expect_identical(rec$factors[[1]]$contrasts, list(primed1 = c(1, -1)))
-  same_means(lme4::lmer(rt ~ word + (1 | subject) + (1 | item), data = d,
+  three <- d[d$primed == 0, ]
+  same_means(lme4::lmer(rt ~ word + (1 | subject) + (1 | item), data = three,
                         contrasts = list(word = stats::contr.helmert)))
   # The option may be set for the fit alone.
   old <- options(contrasts = c("contr.sum", "contr.poly"))
-  summed <- tryCatch(suppressMessages(lme4::lmer(rt ~ primed + (1 + primed | subject), data = d)),
+  summed <- tryCatch(suppressMessages(lme4::lmer(rt ~ primed + (1 + primed | subject), data = two)),
                      finally = options(old))
   rec <- same_means(summed)
   expect_identical(names(rec$random$subject$slopes), "primed1")
@@ -851,9 +853,9 @@ test_that("spec_from_model reads the contrasts that the model was fitted with", 
   # argument or with the column.
   one <- matrix(c(-1, 0, 1) / 2, 3, dimnames = list(NULL, ".trend"))
   f <- rt ~ size + (1 | subject) + (1 | item)
-  by_argument <- same_means(lme4::lmer(f, data = d, contrasts = list(size = one)))
-  stats::contrasts(d$size, 1) <- one
-  by_column <- same_means(lme4::lmer(f, data = d))
+  by_argument <- same_means(lme4::lmer(f, data = three, contrasts = list(size = one)))
+  stats::contrasts(three$size, 1) <- one
+  by_column <- same_means(lme4::lmer(f, data = three))
   expect_identical(by_argument$factors[[1]]$contrasts, list(size.trend = c(-0.5, 0, 0.5)))
   expect_equal(by_argument, by_column)
 })
@@ -889,6 +891,103 @@ test_that("spec_from_model refuses a coding that the random slope does not share
   expect_identical(rec$factors[[1]]$contrasts, list(primed1 = c(1, -1)))
   se <- sqrt(rec$random$subject$slopes$primed1^2 / 12 + rec$response$sigma^2 / 192)
   expect_equal(se, sqrt(stats::vcov(fit)["primed1", "primed1"]), tolerance = 1e-3)
+})
+
+test_that("spec_from_model carries the repeated trials of a pilot without random items", {
+  skip_if_not_installed("lme4")
+  set.seed(5)
+  d <- expand.grid(trial = 1:20, cond = c("a", "b"), subject = 1:12)
+  d$grp <- factor(d$subject %% 2)
+  d$x <- rnorm(480)
+  d$y <- 500 + 30 * (d$cond == "b") + rnorm(12, 0, 50)[d$subject] + 5 * d$x + rnorm(480, 0, 100)
+  fit <- function(formula, data = d) suppressMessages(lme4::lmer(formula, data = data))
+  # The specification held one trial per subject and condition, 24 rows for the pilot's 480, so the
+  # power computed from it was far too low.
+  out <- sfm_said(spec_from_model(fit(y ~ cond + (1 | subject))))
+  rec <- out$value
+  expect_identical(rec$units, list(subject = list(n = 12L), item = list(n = 20L)))
+  expect_identical(rec$factors[[1]]$vary_within, c("subject", "item"))
+  expect_identical(names(rec$random), "subject")
+  expect_true(any(out$said == paste0(
+    "spec_from_model() found about 40 observations per subject, so units.item carries 20 trials ",
+    "for each of the 2 cells of the within factors. The pilot's model has no random effects of ",
+    "items, and neither have these trials.")))
+  sim <- expect_no_warning(simulate_design(rec))
+  expect_identical(nrow(sim), nrow(d))
+  expect_true(all(table(sim$subject, sim$cond) == 20L))
+  expect_identical(deparse1(model_formula(rec)), ".y ~ condb + (1 | subject)")
+  # Without a within factor, the trials are those of a subject. A predictor measured on every trial
+  # takes a new value on each.
+  out <- sfm_said(spec_from_model(fit(y ~ x + grp + (1 | subject)), n_subject = 30))
+  expect_true(any(grepl("subject, so units.item carries 40 trials for each. The pilot's",
+                        out$said, fixed = TRUE)))
+  expect_identical(out$value$units$item$n, 40L)
+  sim <- simulate_design(out$value)
+  expect_identical(nrow(sim), 30L * 40L)
+  expect_identical(anyDuplicated(sim$x), 0L)
+  # Cells of unequal size, as when one condition is rare, keep the pilot's number of observations.
+  rare <- d[d$cond == "a" | d$trial <= 4, ]
+  out <- sfm_said(spec_from_model(fit(y ~ cond + (1 | subject), rare)))
+  expect_identical(nrow(simulate_design(out$value)), nrow(rare))
+  expect_true(any(grepl(paste0("within factors, as many in each, where the pilot's cells held ",
+                               "from 4 to 20. The pilot's model"), out$said, fixed = TRUE)))
+  # The trials are not items of the pilot, so n_item does not set their number.
+  expect_error(spec_from_model(fit(y ~ cond + (1 | subject)), n_item = 40),
+               "no second crossed grouping factor to treat as items", fixed = TRUE)
+})
+
+test_that("spec_from_model warns about the repeated trials it cannot carry", {
+  skip_if_not_installed("lme4")
+  set.seed(6)
+  d <- expand.grid(rep = 1:4, item = 1:8, cond = factor(c("a", "b")), subject = 1:10)
+  d$y <- 500 + 30 * (d$cond == "b") + rnorm(10, 0, 50)[d$subject] + rnorm(8, 0, 30)[d$item] +
+    rnorm(640, 0, 100)
+  fit <- function(formula, data = d) suppressMessages(lme4::lmer(formula, data = data))
+  f <- y ~ cond + (1 | subject) + (1 | item)
+  average <- paste0(" To plan the pilot's observations, average those of each cell in its data, ",
+                    "so that each row holds a mean, and refit the model.")
+  w <- capture_warnings(rec <- suppressMessages(spec_from_model(fit(f))))
+  expect_identical(w, paste0(
+    "spec_from_model(): the pilot holds several observations per cell of its design (640 ",
+    "observations in 160 cells), but the returned specification simulates one, so the power ",
+    "computed from it is too low. A specification has no field for repeated trials of an item.",
+    average))
+  expect_identical(nrow(simulate_design(rec)), 160L)
+  # Averaged as the warning says, the pilot keeps its precision, and nothing is left out.
+  means <- stats::aggregate(y ~ cond + item + subject, data = d, FUN = mean)
+  expect_no_warning(rec <- suppressMessages(spec_from_model(fit(f, means))))
+  expect_identical(nrow(simulate_design(rec)), nrow(means))
+  se <- function(fit) sqrt(stats::vcov(fit)["condb", "condb"])
+  expect_equal(se(fit(f, means)), se(fit(f)), tolerance = 0.15)
+  # Averaging would lose a predictor that changes within a cell, but not one with a value per cell.
+  f <- y ~ cond + x + (1 | subject) + (1 | item)
+  d$x <- rnorm(640)
+  w <- capture_warnings(suppressMessages(spec_from_model(fit(f))))
+  expect_match(w, "too low. A specification has no field for repeated trials of an item.$")
+  d$x <- rep(rnorm(160), each = 4)
+  w <- capture_warnings(suppressMessages(spec_from_model(fit(f))))
+  expect_match(w, average, fixed = TRUE)
+
+  # Without random items, the trials take the unit 'item', unless the model has a term of that name.
+  w <- capture_warnings(rec <- suppressMessages(
+    spec_from_model(fit(y ~ cond + item + (1 | subject)))))
+  expect_match(w, paste0(
+    "(640 observations in 20 cells), but the returned specification simulates one, so the power ",
+    "computed from it is too low. A specification holds repeated trials as units named 'item', a ",
+    "name that the pilot's model uses already. To plan them, rename 'item' in the pilot's data, ",
+    "refit the model and call spec_from_model() again."), fixed = TRUE)
+  expect_null(rec$units$item)
+  d$position <- d$item
+  expect_no_warning(rec <- suppressMessages(
+    spec_from_model(fit(y ~ cond + position + (1 | subject)))))
+  expect_identical(rec$units$item$n, 32L)
+  # Too few repeated rows to make two trials per cell draw the warning too.
+  few <- means[c(seq_len(nrow(means)), 1:8), ]
+  few <- few[few$item == 1, ]
+  w <- capture_warnings(rec <- suppressMessages(
+    spec_from_model(fit(y ~ cond + (1 | subject), few))))
+  expect_match(w, paste0("computed from it is too low.", average), fixed = TRUE)
+  expect_null(rec$units$item)
 })
 
 test_that("spec_from_model refuses what it cannot read, saying what to do instead", {
