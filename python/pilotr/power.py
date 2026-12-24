@@ -133,6 +133,53 @@ def _two_group_size_refusal(spec):
     return ("The power backend needs at least 2 %ss at each level of the between factor." % unit)
 
 
+def _predictor_moment(p, k):
+    """The mean of ``x ** k`` for a continuous predictor x as `_simulate` draws it.
+
+    By recursion over the powers. For k = 1, it is the predictor's mean. Mirrors
+    ``.predictor_moment()`` in power.R, operation for operation, so that the twins return the same
+    double.
+    """
+    if p.get("dist") == "uniform":
+        lo, hi = float(p["min"]), float(p["max"])
+        s = pw = 1.0  # the sum of lo^i * hi^(j - i) over i, and hi^j
+        for _ in range(k):
+            pw = pw * hi
+            s = s * lo + pw
+        return s / (k + 1)
+    m, sd = float(p.get("mean", 0)), float(p.get("sd", 1))
+    v = sd * sd
+    before, now = 0.0, 1.0
+    for j in range(1, k + 1):
+        before, now = now, m * now + (j - 1) * v * before
+    return now
+
+
+def _two_group_difference(spec, contrasts):
+    """The mean of the factor's second level minus that of its first, as the coefficients imply it.
+
+    Every coefficient counts, not only that of one contrast, since the factor may have several and
+    an interaction moves the difference by its coefficient times the mean of the predictor.
+    Predictors are drawn independently, so the mean of a product of different ones is the product
+    of their means. A coefficient that does not involve the factor adds 0, and with no coefficient
+    at all, as in ``{}``, the difference is 0. Mirrors ``.two_group_difference()`` in power.R, in
+    the same order.
+    """
+    predictors = {p["name"]: p for p in spec.get("predictors") or []}
+    difference = 0.0
+    for key, beta in spec["fixed"]["coefficients"].items():
+        parts = key.split(":")
+        lower = upper = 1.0
+        for i, part in enumerate(parts):
+            if part in contrasts:
+                lower, upper = lower * contrasts[part][0], upper * contrasts[part][1]
+            elif part not in parts[:i]:
+                m = _predictor_moment(predictors[part], parts.count(part))
+                lower, upper = lower * m, upper * m
+        difference = difference + beta * (upper - lower)
+    return difference
+
+
 def _power_replicate(seed, spec, fname, lev0, lev1, yname, alternative="two.sided"):
     """One two-group replicate: simulate at `seed`, t-test, return (estimate, p-value).
 
@@ -219,8 +266,13 @@ def power(spec, n_sims=1000, alpha=0.05, workers=1, alternative="two.sided"):
         zero, as in a null condition: neither is defined without a true value to compare
         against, and Type M divides by it. Their interval and standard error are `nan` then too,
         and `type_m_mcse` is also `nan` when a single replicate reached significance, since a
-        standard deviation needs two. A specification with no coefficient for the factor's
-        contrast has a true effect of 0.
+        standard deviation needs two.
+
+        `true_effect` is the difference between the levels that the coefficients imply. It sums
+        every coefficient on a contrast of the factor, and in an interaction with a continuous
+        predictor the coefficient is multiplied by the predictor's mean. With ``group`` coded -0.5
+        and 0.5 and ``age`` drawn with a mean of 40, coefficients of -0.2 for ``group`` and 0.01
+        for ``group:age`` give 0.2. Without such a coefficient, the true effect is 0.
 
         Only the significant replicates inform Type S and Type M, and they are often few. Type S
         comes with a Wilson interval, since its standard error is zero whenever no sign is wrong.
@@ -269,10 +321,7 @@ def _power_impl(spec, n_sims, alpha, executor, alternative="two.sided"):
     factor = next(f for f in spec["factors"] if f.get("between"))
     fname = factor["name"]
     lev0, lev1 = factor["levels"]
-    col, vals = next(iter(factor["contrasts"].items()))
-    # A specification may leave the contrast out of `coefficients`, `{}` included, and the
-    # simulator then generates no effect, so the true effect is 0.
-    true_effect = spec["fixed"]["coefficients"].get(col, 0.0) * (vals[1] - vals[0])
+    true_effect = _two_group_difference(spec, factor["contrasts"])
     yname = spec["response"]["name"]
 
     base_seed = spec["seed"]

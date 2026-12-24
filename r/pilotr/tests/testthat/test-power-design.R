@@ -92,3 +92,43 @@ test_that("a specification with no coefficient for the contrast has a true effec
   expect_true(is.nan(r$type_m))
   expect_true(r$power >= 0 && r$power <= 1)
 })
+
+# The difference between the levels that the coefficients imply. The Python twin's test_power.py
+# holds the same designs and values, in hexadecimal so that both halves have to return one double.
+test_that("the true effect takes in every coefficient on the factor, at the predictors' means", {
+  # true_effect was the first contrast's coefficient alone. An interaction with a predictor whose
+  # mean is not 0 was left out, so a design whose true difference is 0.2 was given one of -0.2 and
+  # a Type S error of 1, and an effect on a second contrast was given a true value of 0.
+  design <- function(coefficients, predictors = list(), contrasts = list(grp = c(-0.5, 0.5))) {
+    spec <- one_row_per_subject(n = 40)
+    spec$factors[[1]]$contrasts <- contrasts
+    if (length(predictors)) spec$predictors <- list(c(list(varies_by = "subject"), predictors))
+    spec$fixed$coefficients <- coefficients
+    spec
+  }
+  truth <- function(...) power_design(design(...), n_sims = 1)$true_effect
+  age <- list(name = "age", mean = 40, sd = 10)
+  expect_identical(truth(list(grp = -0.2, age = 0.01, "grp:age" = 0.01), age), 0.2)
+  expect_identical(truth(list(grp = 0.2, age = 0.01, "age:grp" = 0.01), age), 0x1.3333333333334p-1)
+  expect_identical(truth(list(c1 = 0, c2 = 0.8),
+                         contrasts = list(c1 = c(-0.5, 0.5), c2 = c(0, 1))), 0.8)
+  expect_identical(truth(list(c1 = 0.3, "c1:c2" = 0.8),
+                         contrasts = list(c1 = c(-0.5, 0.5), c2 = c(0, 1))), 0.7)
+  # A predictor's mean is 0 unless the specification gives it, and a uniform one's is halfway.
+  expect_identical(truth(list(grp = 0.3, "grp:x" = 5), list(name = "x")), 0.3)
+  expect_identical(truth(list("grp:x" = 0.3),
+                         list(name = "x", dist = "uniform", min = 2.1, max = 7.3)), 1.41)
+  # A key that repeats a predictor takes the mean of its power, not the power of its mean: here
+  # 1.3^2 + 0.7^2 = 2.18, then 0.4 (1.3^3 + 3 * 1.3 * 0.7^2) = 1.6432 and, for the uniform one,
+  # 0.4 (2.6^4 - 1.1^4) / (4 * 3.7) = 1.1955.
+  x <- list(name = "x", mean = 1.3, sd = 0.7)
+  expect_identical(truth(list("grp:x:x" = 1), x), 2.18)
+  expect_identical(truth(list("x:grp:x:x" = 0.4), x), 0x1.a4a8c154c9860p+0)
+  expect_identical(truth(list("x:grp:x:x" = 0.4),
+                         list(name = "x", dist = "uniform", min = -1.1, max = 2.6)),
+                   0x1.320c49ba5e356p+0)
+  # The estimates average the value reported.
+  r <- power_design(design(list(grp = -0.2, age = 0.01, "grp:age" = 0.01), age), n_sims = 100)
+  expect_lt(abs(r$mean_estimate - 0.2), 0.12)
+  expect_lt(r$type_s, 0.5)
+})

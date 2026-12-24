@@ -69,8 +69,12 @@ subjects are split into two blocks in level order, and the second level holds \c
 With one subject at a level, the pooled variance rests on the other level alone, and with one at
 each it has no degree of freedom at all.
 
-A specification with no coefficient for the factor's contrast has a true effect of 0, so
-\code{type_s} and \code{type_m} are \code{NaN}.
+The true effect is the difference between the levels that the coefficients imply. It sums every
+coefficient on a contrast of the factor, and in an interaction with a continuous predictor the
+coefficient is multiplied by the predictor's mean. With \code{group} coded -0.5 and 0.5 and \code{age}
+drawn with a mean of 40, coefficients of -0.2 for \code{group} and 0.01 for \code{group:age} give a true
+effect of 0.2. Without such a coefficient, the true effect is 0, so \code{type_s} and \code{type_m} are
+\code{NaN}.
 
 Power, Type S and Type M are each estimated from a finite number of replicates, so each is
 reported with its Monte Carlo error. Power has its standard error and a 95\% Wilson interval,

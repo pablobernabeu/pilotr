@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `I(x^2)`, `log-freq` or `cond2-1`, in backticks, as the R package now does.
   R read the formula it wrote before as another model, or could not read it.
   The results of `power_mixed`, which takes the columns by name, do not change.
+- `true_effect`, `type_s` and `type_m` from `power` take in every coefficient on
+  the factor. An interaction with a predictor whose mean is not 0, or an effect
+  on a second contrast, was left out, so a true difference of 0.2 could be given
+  as -0.2, with a Type S error of 1.
 
 ## [0.4.0] - 2026-11-22
 
