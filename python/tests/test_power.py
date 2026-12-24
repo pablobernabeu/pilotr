@@ -157,6 +157,31 @@ def test_the_true_effect_takes_in_every_coefficient_on_the_factor_at_the_predict
                                              "max": 2.6}) == float.fromhex("0x1.320c49ba5e356p+0")
 
 
+def test_coefficients_that_cancel_give_a_true_effect_of_zero_without_a_rounding_residue():
+    # The sum could come out as 5.6e-17 where the terms cancel. Type S was then 0.5 and Type M about
+    # 1.3e16, in place of the nan of a null effect. The R twin's test-power-design.R holds the same
+    # designs.
+    x = {"name": "x", "mean": 3, "sd": 1}
+    spec = _one_row_per_subject(n=40)
+    spec["predictors"] = [dict(x, varies_by="subject")]
+    spec["fixed"]["coefficients"] = {"effect": -0.3, "x": 0.1, "effect:x": 0.1}
+    r = power(spec, n_sims=100)
+    assert r["n_significant"] > 0
+    assert r["true_effect"] == 0
+    assert math.isnan(r["type_s"]) and math.isnan(r["type_m"])
+    assert _true_effect({"grp": -0.3, "grp:x": 0.1}, x, {"grp": [0.1, 0.7]}) == 0
+    one = [0, 1]
+    assert _true_effect({"c1": 0.1, "c2": 0.2, "c3": -0.3},
+                        contrasts={"c1": one, "c2": one, "c3": one}) == 0
+    # A small difference is no residue, and neither is one that the contrast gives or one beside a
+    # large coefficient that does not involve the factor.
+    assert _true_effect({"grp": -0.3, "grp:x": 0.1 + 1e-13}, x) == pytest.approx(3e-13, rel=0.01)
+    assert _true_effect({"grp": 0.4}, contrasts={"grp": [1, 1 + 1e-12]}) == pytest.approx(
+        4e-13, rel=0.01)
+    assert _true_effect({"grp": 1e-20}) == 1e-20
+    assert _true_effect({"grp": 1e-9, "x": 1e9}, x) == 1e-9
+
+
 def test_the_estimates_of_an_interacting_factor_average_its_true_effect():
     spec = _one_row_per_subject()
     spec["predictors"] = [{"name": "age", "varies_by": "subject", "mean": 40, "sd": 10}]

@@ -70,7 +70,8 @@
 * `true_effect`, `type_s` and `type_m` from `power_design()` take in every
   coefficient on the factor. An interaction with a predictor whose mean is not
   0, or an effect on a second contrast, was left out, so a true difference of
-  0.2 could be given as -0.2, with a Type S error of 1.
+  0.2 could be given as -0.2, with a Type S error of 1. Coefficients that cancel
+  give a true effect of 0.
 
 * `power_design()` counts a replicate in which neither group has any spread, as
   a rounded response in small groups can give. One such replicate stopped the

@@ -162,11 +162,13 @@ def _two_group_difference(spec, contrasts):
     an interaction moves the difference by its coefficient times the mean of the predictor.
     Predictors are drawn independently, so the mean of a product of different ones is the product
     of their means. A coefficient that does not involve the factor adds 0, and with no coefficient
-    at all, as in ``{}``, the difference is 0. Mirrors ``.two_group_difference()`` in power.R, in
-    the same order.
+    at all, as in ``{}``, the difference is 0. Terms that cancel can leave a rounding residue such
+    as 5.6e-17, by which Type M would be divided, so a sum within a few units of rounding of its
+    terms is 0. `size` holds the sum of their absolute values. Mirrors ``.two_group_difference()``
+    in power.R, in the same order.
     """
     predictors = {p["name"]: p for p in spec.get("predictors") or []}
-    difference = 0.0
+    difference = size = 0.0
     for key, beta in spec["fixed"]["coefficients"].items():
         parts = key.split(":")
         lower = upper = 1.0
@@ -176,8 +178,10 @@ def _two_group_difference(spec, contrasts):
             elif part not in parts[:i]:
                 m = _predictor_moment(predictors[part], parts.count(part))
                 lower, upper = lower * m, upper * m
-        difference = difference + beta * (upper - lower)
-    return difference
+        if upper != lower:
+            difference = difference + beta * (upper - lower)
+            size = size + abs(beta) * (abs(upper) + abs(lower))
+    return 0.0 if abs(difference) <= 8 * 2.0 ** -52 * size else difference
 
 
 def _power_replicate(seed, spec, fname, lev0, lev1, yname, alternative="two.sided"):
@@ -295,7 +299,8 @@ def power(spec, n_sims=1000, alpha=0.05, workers=1, alternative="two.sided"):
         every coefficient on a contrast of the factor, and in an interaction with a continuous
         predictor the coefficient is multiplied by the predictor's mean. With ``group`` coded -0.5
         and 0.5 and ``age`` drawn with a mean of 40, coefficients of -0.2 for ``group`` and 0.01
-        for ``group:age`` give 0.2. Without such a coefficient, the true effect is 0.
+        for ``group:age`` give 0.2. Without such a coefficient, or when the terms cancel, the true
+        effect is 0.
 
         Only the significant replicates inform Type S and Type M, and they are often few. Type S
         comes with a Wilson interval, since its standard error is zero whenever no sign is wrong.

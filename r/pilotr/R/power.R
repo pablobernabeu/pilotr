@@ -26,8 +26,8 @@
 #' coefficient on a contrast of the factor, and in an interaction with a continuous predictor the
 #' coefficient is multiplied by the predictor's mean. With `group` coded -0.5 and 0.5 and `age`
 #' drawn with a mean of 40, coefficients of -0.2 for `group` and 0.01 for `group:age` give a true
-#' effect of 0.2. Without such a coefficient, the true effect is 0, so `type_s` and `type_m` are
-#' `NaN`.
+#' effect of 0.2. Without such a coefficient, or when the terms cancel, the true effect is 0, so
+#' `type_s` and `type_m` are `NaN`.
 #'
 #' Power, Type S and Type M are each estimated from a finite number of replicates, so each is
 #' reported with its Monte Carlo error. Power has its standard error and a 95% Wilson interval,
@@ -219,12 +219,15 @@ power_design <- function(spec, n_sims = 1000, alpha = 0.05, workers = 1, cl = NU
 # interaction moves the difference by its coefficient times the mean of the predictor. Predictors
 # are drawn independently, so the mean of a product of different ones is the product of their
 # means. A coefficient that does not involve the factor adds 0, and with no coefficient at all, as
-# in `{}`, the difference is 0. Mirrors _two_group_difference() in power.py, in the same order.
+# in `{}`, the difference is 0. Terms that cancel can leave a rounding residue such as 5.6e-17, by
+# which Type M would be divided, so a sum within a few units of rounding of its terms is 0. `size`
+# holds the sum of their absolute values. Mirrors _two_group_difference() in power.py, in the same
+# order.
 .two_group_difference <- function(spec, contrasts) {
   predictors <- as.list(spec[["predictors"]])
   names(predictors) <- vapply(predictors, function(p) p[["name"]], character(1))
   coefs <- spec[["fixed"]][["coefficients"]]
-  difference <- 0
+  difference <- 0; size <- 0
   for (key in names(coefs)) {
     parts <- strsplit(key, ":", fixed = TRUE)[[1L]]
     lower <- 1; upper <- 1
@@ -237,9 +240,12 @@ power_design <- function(spec, n_sims = 1000, alpha = 0.05, workers = 1, cl = NU
         lower <- lower * m; upper <- upper * m
       }
     }
-    difference <- difference + coefs[[key]] * (upper - lower)
+    if (upper != lower) {
+      difference <- difference + coefs[[key]] * (upper - lower)
+      size <- size + abs(coefs[[key]]) * (abs(upper) + abs(lower))
+    }
   }
-  difference
+  if (abs(difference) <= 8 * 2^-52 * size) 0 else difference
 }
 
 # One Monte Carlo replicate of the two-group analysis. Kept at top level, out of a closure, so

@@ -16,7 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `true_effect`, `type_s` and `type_m` from `power` take in every coefficient on
   the factor. An interaction with a predictor whose mean is not 0, or an effect
   on a second contrast, was left out, so a true difference of 0.2 could be given
-  as -0.2, with a Type S error of 1.
+  as -0.2, with a Type S error of 1. Coefficients that cancel give a true effect
+  of 0.
 - `power` no longer counts a replicate as significant when neither group has any
   spread and the two are equal, as a coarsely rounded response can give. scipy
   returns a small p-value for some such replicates, and a design without an

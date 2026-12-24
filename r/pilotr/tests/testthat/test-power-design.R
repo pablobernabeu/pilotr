@@ -133,6 +133,34 @@ test_that("the true effect takes in every coefficient on the factor, at the pred
   expect_lt(r$type_s, 0.5)
 })
 
+test_that("coefficients that cancel give a true effect of 0, without a rounding residue", {
+  # The sum could come out as 5.6e-17 where the terms cancel. Type S was then 0.5 and Type M about
+  # 1.3e16, in place of the NaN of a null effect. The Python twin's test_power.py holds the same
+  # designs.
+  design <- function(coefficients, contrasts = list(grp = c(-0.5, 0.5)), mean = 3) {
+    spec <- one_row_per_subject(n = 40)
+    spec$factors[[1]]$contrasts <- contrasts
+    spec$predictors <- list(list(name = "x", varies_by = "subject", mean = mean, sd = 1))
+    spec$fixed$coefficients <- coefficients
+    spec
+  }
+  truth <- function(...) power_design(design(...), n_sims = 1)$true_effect
+  r <- power_design(design(list(grp = -0.3, x = 0.1, "grp:x" = 0.1)), n_sims = 100)
+  expect_gt(r$n_significant, 0)
+  expect_identical(r$true_effect, 0)
+  expect_identical(r$type_s, NaN)
+  expect_identical(r$type_m, NaN)
+  expect_identical(truth(list(grp = -0.3, "grp:x" = 0.1), list(grp = c(0.1, 0.7))), 0)
+  expect_identical(truth(list(c1 = 0.1, c2 = 0.2, c3 = -0.3),
+                         list(c1 = c(0, 1), c2 = c(0, 1), c3 = c(0, 1))), 0)
+  # A small difference is no residue, and neither is one that the contrast gives or one beside a
+  # large coefficient that does not involve the factor.
+  expect_equal(truth(list(grp = -0.3, "grp:x" = 0.1 + 1e-13)), 3e-13, tolerance = 0.01)
+  expect_equal(truth(list(grp = 0.4), list(grp = c(1, 1 + 1e-12))), 4e-13, tolerance = 0.01)
+  expect_identical(truth(list(grp = 1e-20)), 1e-20)
+  expect_identical(truth(list(grp = 1e-9, x = 1e9)), 1e-9)
+})
+
 test_that("a replicate without spread in either group counts, and does not end the run", {
   # With a response in whole units and few subjects, a replicate in which each group has one value
   # is near certain over hundreds of runs. stats::t.test() stops on it, and every replicate was
