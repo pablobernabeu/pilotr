@@ -391,6 +391,15 @@
   if (is.null(s)) format(z) else s
 }
 
+# Whether the `contrasts` argument of the fit's call named the factor `cn`. The argument is
+# evaluated where the formula was written. One that no longer can be may have named the factor, so
+# it counts as if it had.
+.in_contrasts_argument <- function(cn, fit) {
+  arg <- stats::getCall(fit)$contrasts
+  !is.null(arg) && cn %in% tryCatch(names(eval(arg, environment(stats::formula(fit)))),
+                                    error = function(e) cn)
+}
+
 # The contrast matrix of the factor `f`, the model-frame column `cn`, as the fit used it.
 #
 # The fit keeps the coding of its fixed effects beside their design matrix, as the name of a
@@ -403,14 +412,15 @@
 #
 # lme4 applies the `contrasts` argument to the fixed effects only, and codes a random slope as the
 # column is coded. Where the two differ, a specification would need two sets of columns for one
-# factor, perhaps under the same names, so the call stops.
+# factor, perhaps under the same names, so the call stops. A factor that the argument does not name
+# has one coding in both parts, although the column may show another when the option has changed.
 .fitted_contrasts <- function(f, cn, fit, has_slope) {
   stored <- attr(lme4::getME(fit, "X"), "contrasts")[[cn]]
   if (is.null(stored)) return(stats::contrasts(f))
   fixed <- f
   attr(fixed, "contrasts") <- stored
   cm <- stats::contrasts(fixed)
-  if (has_slope && !is.null(stats::getCall(fit)$contrasts) &&
+  if (has_slope && .in_contrasts_argument(cn, fit) &&
       !isTRUE(all.equal(cm, stats::contrasts(f))))
     stop("spec_from_model() cannot carry the coding of '", cn, "'. The `contrasts` argument gave ",
          "it to the fixed effects only, and the random slope of '", cn, "' kept the coding of the ",

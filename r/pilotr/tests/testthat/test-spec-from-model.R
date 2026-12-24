@@ -993,6 +993,23 @@ test_that("spec_from_model refuses a coding that the random slope does not share
   fit <- suppressMessages(lme4::lmer(f, data = d, contrasts = list(primed = own)))
   expect_error(suppressMessages(spec_from_model(fit)),
                "contrasts(data$primed) <- m for a matrix m, and refit", fixed = TRUE)
+  # An argument for another factor leaves this one alone, whose coding came from the option in both
+  # parts. The option is back at its default when the fit is read.
+  d$size <- factor(ifelse(d$item > 4, "l", "s"))
+  old <- options(contrasts = c("contr.sum", "contr.poly"))
+  fit <- tryCatch(suppressMessages(
+    lme4::lmer(rt ~ primed + size + (1 + primed | subject), data = d,
+               contrasts = list(size = "contr.treatment"))), finally = options(old))
+  rec <- suppressMessages(spec_from_model(fit))
+  expect_identical(lapply(rec$factors, `[[`, "contrasts"),
+                   list(list(primed1 = c(1, -1)), list(sizes = c(0, 1))))
+  # An argument that can no longer be evaluated may have named the factor, so the call still stops.
+  local({
+    coding <- list(primed = "contr.sum")
+    fit <<- suppressMessages(lme4::lmer(f, data = d, contrasts = coding))
+  })
+  expect_error(suppressMessages(spec_from_model(fit)), "cannot carry the coding of 'primed'",
+               fixed = TRUE)
   # The same coding given twice is no obstacle.
   fit <- suppressMessages(lme4::lmer(f, data = d, contrasts = list(primed = "contr.treatment")))
   rec <- suppressMessages(spec_from_model(fit))
