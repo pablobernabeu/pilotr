@@ -8,6 +8,34 @@
 
 .us <- function(k) gsub(":", "_", k, fixed = TRUE)   # "a:b" -> "a_b"
 
+# Column names as a formula holds them, in backticks unless they are syntactic, which is when
+# make.names() returns them unchanged. A specification asks only that its names be non-blank and
+# different. Written as it stood, a column named 'I(x^2)' was computed again from x, and one named
+# 'log-freq' read as a difference. The Python twin's _quoted() quotes the same names.
+.quoted <- function(x) {
+  vapply(as.character(x), function(k) deparse(as.name(k), backtick = TRUE), character(1),
+         USE.NAMES = FALSE)
+}
+
+# The positions of the coefficients `x` among the names `have` of a fit's coefficients, NA for one
+# the fit lacks. A fit names a coefficient as its formula writes the column, so a name that is not
+# syntactic stands there in backticks.
+.coef_at <- function(x, have) {
+  at <- match(x, have)
+  rest <- is.na(at)
+  at[rest] <- match(.quoted(x[rest]), have)
+  at
+}
+
+# The names of a fit's coefficients as the specification writes them, for a message to list.
+.bare_names <- function(have) {
+  vapply(have, function(h) {
+    if (!grepl("^`.+`$", h)) return(h)
+    inner <- gsub("\\\\([\\\\`])", "\\1", substr(h, 2L, nchar(h) - 1L))
+    if (.quoted(inner) == h) inner else h
+  }, character(1), USE.NAMES = FALSE)
+}
+
 #' Build the modelling data frame from a simulated data set and its specification
 #'
 #' Add the analysis response column `.y` (`log(y)` for `lognormal`, `log(y - shift)` for
@@ -67,7 +95,9 @@ model_data <- function(spec, d) {
 #' Construct the mixed-model formula (with response `.y`, as produced by
 #' [model_data()]) from the fixed-effect coefficients and random-effects
 #' structure of a specification. Interaction coefficients written `a:b` become
-#' formula terms `a_b`.
+#' formula terms `a_b`. A column whose name is not a syntactic R name, such as
+#' `log-freq` or `I(x^2)`, is written in backticks, so that the formula reads the
+#' column of that name.
 #'
 #' @details
 #' The three structures are the usual steps of a rule that simplifies a model when its fit is
@@ -115,7 +145,7 @@ model_data <- function(spec, d) {
 model_formula <- function(spec, structure = c("maximal", "zcp", "intercepts")) {
   structure <- match.arg(structure)
   if (is.character(spec)) spec <- load_spec(spec)
-  fixed <- vapply(names(spec[["fixed"]][["coefficients"]]), .us, character(1))
+  fixed <- .quoted(.us(names(spec[["fixed"]][["coefficients"]])))
   rs <- spec[["random"]]
   # `|` only when the process actually correlates the terms, `||` otherwise. Emitting `|`
   # unconditionally asked lmer to estimate a correlation that the specification had fixed at
@@ -126,10 +156,10 @@ model_formula <- function(spec, structure = c("maximal", "zcp", "intercepts")) {
   # the slopes as well, and a group left with its intercept alone takes `|` in each.
   re <- vapply(names(rs), function(g) {
     slopes <- if (structure == "intercepts") character(0)
-              else vapply(names(rs[[g]][["slopes"]]), .us, character(1))
+              else .quoted(.us(names(rs[[g]][["slopes"]])))
     bar <- if (structure == "maximal") .re_bar(rs[[g]])
            else if (length(slopes)) "||" else "|"
-    sprintf("(%s %s %s)", paste(c("1", slopes), collapse = " + "), bar, g)
+    sprintf("(%s %s %s)", paste(c("1", slopes), collapse = " + "), bar, .quoted(g))
   }, character(1))
   # Without a term, the formula would read ".y ~ " and as.formula() stop on it with a parse error.
   # The refusal is the Python twin's, word for word.

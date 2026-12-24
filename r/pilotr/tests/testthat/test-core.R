@@ -670,6 +670,17 @@ test_that("a number is written as R source only where every build reads it alike
     expect_identical(pilotr:::.num_literal(v), sprintf("%.15g", v), info = format(v))
 })
 
+test_that("a name written as R source reads back as that name", {
+  # A reserved word was written bare, and a backtick within a name ended it, so the script of
+  # generate_design_analysis() did not parse for a focal effect so named.
+  for (n in c("cond", ".x", "a_b", "cond:age", "if", "TRUE", ".2way", "scale(`x`)", "a\\b")) {
+    x <- eval(parse(text = sprintf("list(%s = 1)", pilotr:::.r_name(n))))
+    expect_identical(names(x), n)
+  }
+  expect_identical(vapply(c("cond", ".x", "a_b"), pilotr:::.r_name, character(1), USE.NAMES = FALSE),
+                   c("cond", ".x", "a_b"))
+})
+
 test_that("a label written to imitate the number tag survives spec_json", {
   spec <- load_spec(pilotr_example("between_2group_gaussian"))
   # Numbers reach the document as tagged strings and are unwrapped afterwards, so a label

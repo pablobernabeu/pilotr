@@ -2,9 +2,10 @@
 
 The Python power_mixed() fits the model the specification implies, which ports of the R twin's
 model_formula() and model_data() build (python/pilotr/autoformula.py). This script holds the ports
-to the R functions on every shipped example and parity case, and on three cases written below that
+to the R functions on every shipped example and parity case, and on the cases written below that
 exercise what those do not: a contrast named after its own three-level factor, the `correlated`
-flag in both directions, and a three-way interaction with a random slope on an interaction.
+flag in both directions, a three-way interaction with a random slope on an interaction, and names
+that a formula has to hold in backticks beside others that it must not.
 
 For each specification, R writes its formula under each of the three structures, the data set
 simulate_design() draws and the data model_data() builds from it. Python reads R's simulated data,
@@ -52,6 +53,17 @@ STRUCTURES = ("maximal", "zcp", "intercepts")
 # gives the unrounded dumps of crossed_mixed_rt, reading_time_continuous and stress_exgaussian.
 LOG_ULP = 8
 
+# Names on both sides of the line between those R's formulas hold as they are and those they hold
+# in backticks: signs, spaces, first characters, R's reserved words, characters that are escaped
+# and letters, digits and signs beyond ASCII.
+QUOTING = [
+    "x", "I(x^2)", "log-freq", "word freq", "a.b", "a_b", "1st", ".2way", ".a", "_a", " a", "a ",
+    "...", "..1", "T", "TRUE", "FALSE", "NULL", "NA", "NA_integer_", "NA_real_", "NA_character_",
+    "NA_complex_", "Inf", "NaN", "if", "else", "for", "in", "while", "repeat", "function", "next",
+    "break", "return", "%in%", "scale(`x`)", "a\\b", 'a"b', "a'b", "a\tb", "a\nb",
+    "condici\u00f3n", "\u4e2d", "\u03b2", "\u00aa", "\u2160", "a\u0660", "x\u00b2", "\u00b7a",
+    "a\u0301"]
+
 # Cases written here, for what no example or parity case exercises.
 EXTRA = [
     ("own_name_three_levels", {
@@ -91,6 +103,19 @@ EXTRA = [
         "random": {"subject": {"intercept_sd": 0.2, "slopes": {"a:freq": 0.05}},
                    "item": {"intercept_sd": 0.1, "slopes": {"a:g": 0.04}}},
         "response": {"family": "lognormal", "name": "time", "sigma": 0.25},
+    }),
+    ("quoted_names", {
+        "spec_version": "0.3", "name": "quoted_names", "seed": 15,
+        "units": {"subject": {"n": 6}, "item": {"n": 4}},
+        "predictors": [{"name": n, "varies_by": "observation"} for n in QUOTING],
+        "factors": [{"name": "condition", "levels": ["a", "b"],
+                     "contrasts": {"cond2-1": [-0.5, 0.5]}, "vary_within": ["subject", "item"]}],
+        "fixed": {"intercept": 0, "coefficients": {**{n: 0.1 for n in QUOTING}, "cond2-1": 0.2,
+                                                   "cond2-1:log-freq": 0.1}},
+        "random": {"subject": {"intercept_sd": 0.2, "slopes": {"cond2-1": 0.1}},
+                   "item": {"intercept_sd": 0.1},
+                   "test site": {"intercept_sd": 0.1, "over": "subject", "n": 2}},
+        "response": {"family": "gaussian", "name": "reaction time", "sigma": 1},
     }),
 ]
 

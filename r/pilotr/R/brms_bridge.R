@@ -51,6 +51,39 @@
   stats::setNames(ifelse(is.na(hit), keys, labs[hit]), keys)
 }
 
+# Refuse a specification whose names brms cannot carry into the emitted model: the columns behind
+# the coefficients and random slopes, the grouping factors and the response. model_formula() writes
+# a name that is not syntactic in backticks, and lme4 reports the coefficient under that name. brms
+# rewrites such a name, so a prior or a hypothesis written for it names nothing, and without the
+# backticks 'I(x^2)' is computed from x.
+.check_brms_names <- function(spec) {
+  # In a session that cannot show every letter, make.names() refuses letters that the code may hold
+  # when it runs elsewhere, so they are taken for the letters they are.
+  odd <- function(x) {
+    x <- unique(as.character(x))
+    seen <- if (isTRUE(l10n_info()[["UTF-8"]])) x
+            else gsub("[^\\x01-\\x7F]", "a", enc2utf8(x), perl = TRUE)
+    x[make.names(seen) != seen]
+  }
+  rs <- spec[["random"]]
+  keys <- c(names(spec[["fixed"]][["coefficients"]]),
+            unlist(lapply(rs, function(re) names(re[["slopes"]])), use.names = FALSE))
+  found <- list(column = odd(unlist(strsplit(as.character(keys), ":", fixed = TRUE))),
+                "grouping factor" = odd(names(rs)),
+                response = odd(spec[["response"]][["name"]]))
+  found <- found[lengths(found) > 0L]
+  bad <- unlist(found, use.names = FALSE)
+  if (!length(bad)) return(invisible(NULL))
+  what <- vapply(names(found), function(k) paste0(
+    "the ", k, if (length(found[[k]]) > 1L) "s", " ",
+    .name_list(sprintf("'%s'", found[[k]]))), character(1))
+  one <- length(bad) == 1L
+  stop("brms cannot carry ", .name_list(what), " of this specification, whose ",
+       if (one) "name is not a syntactic R name" else "names are not syntactic R names",
+       ". Rename ", if (one) "it" else "them", ", for example to ",
+       .name_list(sprintf("'%s'", make.names(bad))), ".", call. = FALSE)
+}
+
 # The standard deviation of each fixed coefficient's prior, and of the random-effect standard
 # deviations' prior, before formatting.
 #
@@ -111,6 +144,11 @@
 #' first is the coefficient `age:cond`. The formula and the priors use the name brms uses. A
 #' specification that gives one interaction two keys, such as `cond:age` and `age:cond`, is
 #' refused, since brms estimates a single coefficient for it.
+#'
+#' brms rewrites a name that is not a syntactic R name, such as `log-freq` or `I(x^2)`, so no prior
+#' could be written for its coefficient. A specification with such a name for a contrast column, a
+#' predictor, a grouping factor or the response is refused, with a message that lists the names to
+#' change. [model_formula()] and the analyses that use `lme4` take any name.
 #'
 #' For `gaussian` and `exgaussian` responses, the coefficients are on the response's own scale,
 #' and for `lognormal` and `shifted_lognormal` on the scale of its logarithm, so their priors are
@@ -186,6 +224,7 @@ brms_bridge <- function(spec, prior_scale = 0.5, interaction_scale = NULL) {
   if (is.null(interaction_scale)) interaction_scale <- prior_scale / 2
   if (!.is_scalar_number(interaction_scale) || interaction_scale <= 0)
     stop("`interaction_scale` must be a single positive number", call. = FALSE)
+  .check_brms_names(spec)
 
   family_map <- list(gaussian = "gaussian()", lognormal = "lognormal()",
                      shifted_lognormal = "shifted_lognormal()", bernoulli = "bernoulli()",

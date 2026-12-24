@@ -39,6 +39,18 @@
   cannot hold the trials, as when the model has items, a warning says that they
   are not carried and how to plan them.
 
+* `model_formula()` writes a column whose name is not a syntactic R name, such as
+  `I(x^2)`, `log-freq` or `cond2-1`, in backticks, and `power_mixed()` and
+  `precision_design()` find its coefficient in the fit. The formula was read as
+  an expression. A column `I(x^2)` was computed from `x`, so its power came out
+  at the alpha level, and other such names stopped the call or left every result
+  `NA`.
+
+* `brms_bridge()` and `generate_design_analysis()` refuse a specification in
+  which a column of the model, a grouping factor or the response has a name that
+  is not a syntactic R name, and list the names to change. brms cannot carry
+  them, and the emitted code did not parse or described another model.
+
 # pilotr 0.4.0
 
 ## Upgrading from the previous release (0.3.1)

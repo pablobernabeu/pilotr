@@ -386,9 +386,12 @@ spec_json <- function(spec) {
 }
 
 # Backtick-quote a list name unless it is already a syntactic R name. Coefficient and
-# correlation keys such as "cond:z_freq" and "intercept,cond" are not.
+# correlation keys such as "cond:z_freq" and "intercept,cond" are not, nor is a reserved word such
+# as "if". A name with letters beyond ASCII is always quoted, so that the script is the same
+# whatever the session's locale.
 .r_name <- function(n) {
-  if (grepl("^[A-Za-z.][A-Za-z0-9._]*$", n) && !grepl("^\\.[0-9]", n)) n else paste0("`", n, "`")
+  if (grepl("^[A-Za-z.][A-Za-z0-9._]*$", n) && make.names(n) == n) n
+  else paste0("`", gsub("([\\\\`])", "\\\\\\1", n), "`")
 }
 
 # An R value as an R expression, built term by term so that every number goes through

@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `model_formula` writes a column whose name is not a syntactic R name, such as
+  `I(x^2)`, `log-freq` or `cond2-1`, in backticks, as the R package now does.
+  R read the formula it wrote before as another model, or could not read it.
+  The results of `power_mixed`, which takes the columns by name, do not change.
+
 ## [0.4.0] - 2026-11-22
 
 ### Upgrading from 0.3.0

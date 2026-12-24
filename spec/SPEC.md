@@ -541,6 +541,12 @@ tables from one specification.
 7. `random.item` appears only in a design with an item unit. Without one, it would be dropped from
    the simulated data, while `model_formula()` would still put an item term into the analysis.
 
+A name need not be a syntactic R name. `log-freq` and `I(x^2)` are columns like any other, and
+`model_formula()` writes such a name in backticks in both packages, because R would read it as an
+expression. The names quoted are those that R's `make.names()` would change. brms rewrites them, so
+R's `brms_bridge()` and `generate_design_analysis()` refuse a specification in which a contrast
+column or a predictor of the model, an additional grouping factor or the response has one.
+
 ## Accumulation order (identical across all implementations)
 
 Floating-point addition is not associative, so `(a + b) + c` and `a + (b + c)` can land on different

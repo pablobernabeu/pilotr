@@ -24,7 +24,8 @@ with its parts in either order. The script refers to each effect by the name brm
 which for an interaction lists the parts in the order they first appear in the formula, so
 \code{cond:age} reaches the script as \code{age:cond} when the specification lists \code{age} first. A
 name that is not a fixed coefficient of the design is reported as a warning here, well
-before the emitted script would fail on it.}
+before the emitted script would fail on it. A specification with a name that brms cannot
+carry is refused, as by \code{\link[=brms_bridge]{brms_bridge()}}.}
 
 \item{rule}{The decision rule, a named list with elements \code{bf} (the Bayes-factor threshold,
 applied in both directions), \code{rope} (the half-width of the region of practical equivalence,

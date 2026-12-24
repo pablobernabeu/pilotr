@@ -62,6 +62,69 @@ def test_a_random_slope_on_an_interaction_takes_its_product_column():
                                         "(1 + cond_age || item)")
 
 
+# Column names as R 4.6.2 writes them in a formula, deparse(as.name(n), backtick = TRUE). It quotes
+# the names that make.names() changes: those with other signs than letters, digits, full stops and
+# underscores, those that start with a digit, an underscore or a full stop and a digit, and the
+# reserved words. Letters beyond ASCII count as letters.
+_R_NAMES = {
+    **{n: n for n in ("freq", "a.b", "a_b", ".a", "._a", "...", "..1", "T", "x2", "return",
+                      "condición", "é", "中", "β", "ª", "Ⅰ", "a٠")},
+    **{n: "`%s`" % n for n in (
+        "I(x^2)", "log-freq", "word freq", "cond2-1", "1st", ".2way", "_a", " a", 'a"b', "x²",
+        "·a", "a\u0301", "if", "else", "repeat", "while", "function", "for", "next", "break",
+        "TRUE", "FALSE", "NULL", "Inf", "NaN", "NA", "NA_integer_", "NA_real_", "NA_character_",
+        "in")},
+    "scale(`x`)": "`scale(\\`x\\`)`", "a\\b": "`a\\\\b`", "a\nb": "`a\\nb`", "a\tb": "`a\\tb`",
+}
+
+
+def _with_names(cond="cond", freq="freq", site="site"):
+    """A design with an interaction, a random slope and an extra grouping factor, so named."""
+    key = "%s:%s" % (cond, freq)
+    return {
+        "spec_version": "0.3", "name": "named", "seed": 21,
+        "units": {"subject": {"n": 8}, "item": {"n": 6}},
+        "factors": [{"name": "condition", "levels": ["a", "b"],
+                     "contrasts": {cond: [-0.5, 0.5]}, "vary_within": ["subject", "item"]}],
+        "predictors": [{"name": freq, "varies_by": "item"}],
+        "fixed": {"intercept": 1, "coefficients": {cond: 0.6, freq: 0.3, key: 0.2}},
+        "random": {"subject": {"intercept_sd": 0.4, "slopes": {cond: 0.3}},
+                   "item": {"intercept_sd": 0.2},
+                   site: {"intercept_sd": 0.3, "over": "subject", "n": 4}},
+        "response": {"family": "gaussian", "name": "y", "sigma": 1},
+    }
+
+
+@pytest.mark.parametrize("name", sorted(_R_NAMES))
+def test_a_name_that_is_not_syntactic_in_r_is_quoted_as_r_quotes_it(name):
+    # The R twin wrote every name as it stood, so lmer() computed a column named 'I(x^2)' from x
+    # and read 'log-freq' as a difference. Both twins now quote such names, and no others.
+    spec = _with_names(freq=name)
+    del spec["random"]
+    spec["fixed"]["coefficients"] = {name: 1}
+    assert model_formula(spec) == ".y ~ " + _R_NAMES[name]
+
+
+def test_every_part_of_the_formula_is_quoted_under_each_structure():
+    spec = _with_names("cond2-1", "log-freq", "test site")
+    fixed = ".y ~ `cond2-1` + `log-freq` + `cond2-1_log-freq` + "
+    assert model_formula(spec) == model_formula(spec, "zcp") == (
+        fixed + "(1 + `cond2-1` || subject) + (1 | item) + (1 | `test site`)")
+    assert model_formula(spec, "intercepts") == (
+        fixed + "(1 | subject) + (1 | item) + (1 | `test site`)")
+
+
+def test_power_mixed_takes_columns_under_any_name():
+    pytest.importorskip("statsmodels")
+    from pilotr import power_mixed
+    odd = power_mixed(_with_names("cond2-1", "I(x^2)", "test site"), n_sims=2)["effects"]
+    plain = power_mixed(_with_names(), n_sims=2)["effects"]
+    assert list(odd) == ["cond2-1", "I(x^2)", "cond2-1_I(x^2)"]
+    # The variance components are ordered by name, which can move the last digits.
+    assert [e["mean_estimate"] for e in odd.values()] == pytest.approx(
+        [e["mean_estimate"] for e in plain.values()], rel=1e-6)
+
+
 def test_a_specification_without_any_term_is_refused_in_the_r_twins_words():
     # The R twin wrote ".y ~ " and stopped on it with a parse error until it took this refusal.
     spec = load_spec(pilotr_example("between_2group_gaussian"))

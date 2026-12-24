@@ -12,7 +12,7 @@ contrast and product columns, bit for bit.
 """
 
 from __future__ import annotations
-import math
+import math, unicodedata
 from .simulate import Dataset, _as_spec
 
 # The random-effects structures of model_formula(), named as in the R twin, whose default is the
@@ -29,9 +29,45 @@ _NO_MODEL =("this specification has no fixed coefficients and no random effects,
              "no model to fit")
 
 
+# The words R's parser keeps for itself, which make.names() changes.
+_R_RESERVED = frozenset((
+    "if", "else", "repeat", "while", "function", "for", "next", "break", "in", "TRUE", "FALSE",
+    "NULL", "Inf", "NaN", "NA", "NA_integer_", "NA_real_", "NA_character_", "NA_complex_"))
+
+# How R writes a backslash, a backtick, a line break and a tab between backticks.
+_R_ESCAPES = str.maketrans({"\\": "\\\\", "`": "\\`", "\n": "\\n", "\r": "\\r", "\t": "\\t"})
+
+
 def _us(key):
     """The analysis column of a coefficient or slope key: ``"a:b"`` becomes ``"a_b"``."""
     return key.replace(":", "_")
+
+
+def _is_letter(c):
+    """Whether R's make.names() takes the character for a letter.
+
+    Beyond ASCII, those are the letters, the letter numbers such as a Roman numeral and the digits
+    of other scripts. On Linux, R asks the C library, which can also count the vowel signs that
+    combine with a letter, as in Devanagari. A name with one may then be quoted here and not in R,
+    which leaves the model as it is.
+    """
+    if c.isascii():
+        return c.isalpha()
+    category = unicodedata.category(c)
+    return category.startswith("L") or category in ("Nl", "Nd")
+
+
+def _quoted(name):
+    """A column's name as a formula holds it, in backticks unless it is syntactic in R.
+
+    A specification asks only that its names be non-blank and different, and R reads a column
+    named ``I(x^2)`` or ``log-freq`` as an expression unless it is quoted. The names quoted are
+    those that make.names() changes, as in the R twin's ``.quoted()``.
+    """
+    syntactic = (name not in _R_RESERVED and (name[0] == "." or _is_letter(name[0]))
+                 and not (name[0] == "." and name[1:2].isascii() and name[1:2].isdigit())
+                 and all(c in "._0123456789" or _is_letter(c) for c in name))
+    return name if syntactic else "`%s`" % name.translate(_R_ESCAPES)
 
 
 def _interaction_keys(spec):
@@ -106,6 +142,9 @@ def model_formula(spec, structure="maximal"):
     ``power_mixed()`` takes these names as the rungs of such a rule, which this package does not
     simulate.
 
+    A column whose name is not a syntactic R name, such as ``log-freq`` or ``I(x^2)``, is written in
+    backticks, so that lme4 reads the column of that name.
+
     The string is the R package's, character for character. ``power_mixed`` fits the
     ``"maximal"`` model, with each random effect as an independent variance component.
 
@@ -132,8 +171,9 @@ def model_formula(spec, structure="maximal"):
     if structure not in _STRUCTURES:
         raise ValueError("structure must be 'maximal', 'zcp' or 'intercepts'")
     fixed, groups = _model_terms(_as_spec(spec), structure)
-    terms = fixed + ["(%s %s %s)" % (" + ".join(["1"] + slopes), bar, g)
-                     for g, slopes, bar in groups]
+    terms = [_quoted(c) for c in fixed]
+    terms += ["(%s %s %s)" % (" + ".join(["1"] + [_quoted(c) for c in slopes]), bar, _quoted(g))
+              for g, slopes, bar in groups]
     if not terms:
         raise ValueError(_NO_MODEL)
     return ".y ~ " + " + ".join(terms)
