@@ -78,6 +78,11 @@
   calibrated to a variance of 1 was rounded to whole standard deviations, which
   halved the power of the design.
 
+* `solve_curve()` finds the focal effect of a curve that `sweep_spec()` swept
+  over the coefficient called `effect`, the name `build_spec()` gives it. The
+  swept values then have the name of the column of focal effects, and the call
+  that the help page recommends stopped with 'no focal effect named'.
+
 # pilotr 0.4.0
 
 ## Upgrading from the previous release (0.3.1)

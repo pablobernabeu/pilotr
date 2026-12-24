@@ -21,6 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   spread and the two are equal, as a coarsely rounded response can give. scipy
   returns a small p-value for some such replicates, and a design without an
   effect could reach a power of 1.
+- `solve_curve` and `target_n` look for a focal effect past a leading column of
+  swept values called `effect`, as R's `sweep_spec()` writes for a coefficient
+  of that name. They looked among the swept values and stopped.
 
 ## [0.4.0] - 2026-11-22
 

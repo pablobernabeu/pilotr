@@ -33,8 +33,9 @@ value. \code{NULL}, the default, takes \code{n_returned}, \code{n_converged} or 
 present.}
 
 \item{effect}{Which focal effect to solve for, when the curve holds more than one. Matched
-against the \code{effect} or \code{param} column. \code{NULL}, the default, uses every row, which is
-correct only when the curve holds one effect.}
+against the \code{effect} or \code{param} column, and not against a leading column of swept values that
+has one of these names. \code{NULL}, the default, uses every row, which is correct only when the
+curve holds one effect.}
 
 \item{transform}{The scale the swept value is fitted on: \code{"sqrt"} (the default, for a sample
 size), \code{"identity"} or \code{"log"}.}

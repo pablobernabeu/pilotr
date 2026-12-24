@@ -245,11 +245,17 @@ def _probability(v, arg):
 
 
 def _rows(curve, effect):
-    """The rows to fit, after selecting a focal effect if one was named."""
+    """The rows to fit, after selecting a focal effect if one was named.
+
+    R's ``sweep_spec()`` over the coefficient called 'effect' leads with a column of that name, so
+    a leading column of numbers holds the swept values and is passed over for another one.
+    """
     if effect is None:
         return list(range(len(curve)))
     cols = _columns(curve)
     col = [c for c in _EFFECT_COLUMNS if c in cols]
+    if len(col) > 1 and all(_is_real(r[cols[0]]) for r in curve):
+        col = [c for c in col if c != cols[0]]
     if not col:
         raise ValueError("`curve` has no 'effect' or 'param' column to select a focal effect from.")
     have = [str(r[col[0]]) for r in curve]
@@ -394,8 +400,9 @@ def solve_curve(curve, target, x=None, y=None, n=None, effect=None,
         `n_converged` or `n_sims`, whichever is present.
     effect : str, optional
         Which focal effect to solve for, when the curve holds more than one. Matched against
-        the `effect` or `param` column. `None`, the default, uses every record, which is
-        correct only when the curve holds one effect.
+        the `effect` or `param` column, and not against a leading column of swept values that has
+        one of these names. `None`, the default, uses every record, which is correct only when
+        the curve holds one effect.
     transform : str, optional
         The scale the swept value is fitted on: `"sqrt"` (the default, for a sample size),
         `"identity"` or `"log"`.

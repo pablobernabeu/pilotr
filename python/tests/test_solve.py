@@ -298,3 +298,23 @@ def test_solve_curve_consumes_what_power_curve_produces():
     assert s["x"] == "n_subject"
     assert s["y"] == "power"
     assert 20 <= s["n"] <= 100
+
+
+def test_a_swept_coefficient_named_effect_is_not_taken_for_the_focal_effect():
+    # R's sweep_spec() names the leading column after the coefficient swept, and build_spec() calls
+    # its coefficient 'effect'. The focal effect was then looked for among the swept values.
+    curve = [dict(effect=e, param=name, power=p, n_sims=200)
+             for e, power in ((0.2, 0.19), (0.4, 0.45), (0.6, 0.72), (0.8, 0.9))
+             for name, p in (("effect", power), ("other", 0.05))]
+    s = solve_curve(curve, target=0.8, effect="effect", transform="identity")
+    alone = [r for r in curve if r["param"] == "effect"]
+    assert s == solve_curve(alone, target=0.8, transform="identity")
+    assert s["x"] == "effect"
+    with pytest.raises(ValueError) as e:
+        solve_curve(curve, target=0.8, effect="cond", transform="identity")
+    assert str(e.value) == ("`curve` holds no focal effect named 'cond'. It holds: effect, other.")
+    # A leading column of names is still the column of focal effects.
+    named = [dict(effect=r["param"], size=r["effect"], param=1, power=r["power"], n_sims=200)
+             for r in curve]
+    assert solve_curve(named, target=0.8, x="size", effect="effect",
+                       transform="identity")["value"] == s["value"]

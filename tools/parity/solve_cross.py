@@ -92,6 +92,12 @@ CASES = [
                   {"items": 32, "power": 0.80, "n_sims": 300},
                   {"items": 64, "power": 0.93, "n_sims": 300}],
         "target": 0.75, "transform": "log", "level": 0.9}),
+    # A sweep of the coefficient called 'effect', whose focal effects are in the other column.
+    ("focal_effect_by_name", {
+        "curve": [{"effect": e, "param": name, "p_meaningful": p, "n_returned": 200}
+                  for e, rate in ((0.2, 0.19), (0.4, 0.45), (0.6, 0.72), (0.8, 0.9))
+                  for name, p in (("effect", rate), ("other", 0.05))],
+        "target": 0.8, "transform": "identity", "level": 0.95, "effect": "effect"}),
 ]
 
 # Inputs that solve_curve() refuses, so that the two engines are checked to refuse the same
@@ -134,6 +140,9 @@ REFUSALS = [
                   {"n_subject": 20, "effect": "a", "power": 0.5, "n_sims": 100},
                   {"n_subject": 20, "effect": "b", "power": 0.7, "n_sims": 100}],
         "target": 0.5, "transform": "sqrt", "level": 0.95}),
+    ("no_such_focal_effect", {
+        "curve": CASES[-1][1]["curve"], "target": 0.8, "transform": "identity", "level": 0.95,
+        "effect": "cond"}),
 ]
 
 # The fields compared. The strings have to match exactly; the numbers are compared relatively.
@@ -150,7 +159,8 @@ out <- lapply(cases, function(cs) {
   curve <- do.call(rbind, lapply(cs$curve, function(row)
     as.data.frame(row, stringsAsFactors = FALSE)))
   res <- tryCatch(
-    target_n(curve, target = cs$target, transform = cs$transform, level = cs$level),
+    target_n(curve, target = cs$target, transform = cs$transform, level = cs$level,
+             effect = cs$effect),
     error = function(e) list(error = conditionMessage(e)))
   lapply(res, function(v) if (is.numeric(v)) as.numeric(v) else v)
 })
@@ -178,8 +188,8 @@ def _run_r(cases):
 
 def _python(case):
     try:
-        return target_n(case["curve"], target=case["target"],
-                        transform=case["transform"], level=case["level"])
+        return target_n(case["curve"], target=case["target"], transform=case["transform"],
+                        level=case["level"], effect=case.get("effect"))
     except ValueError as e:
         return {"error": str(e)}
 
