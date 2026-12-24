@@ -228,3 +228,34 @@ test_that("calibrate_response() checks scale_intercept and denominator", {
   expect_identical(calibrate_response(spec, 1, scale_intercept = TRUE),
                    calibrate_response(spec, 1))
 })
+
+test_that("a response recorded to whole units keeps its precision when its scale shrinks", {
+  # `round` stayed at 0 while the standard deviations were divided by 125, so the reaction times
+  # came back as the integers 3 to 7 and the power of the design fell by half.
+  spec <- load_spec(pilotr_example("crossed_mixed_rt"))
+  spec$units <- list(subject = list(n = 8L), item = list(n = 6L))
+  spec$fixed <- list(intercept = 600, coefficients = list(cond = 10))
+  spec$random <- list(subject = list(intercept_sd = 120), item = list(intercept_sd = 20))
+  spec$response <- list(family = "gaussian", name = "RT", sigma = 30, round = 0)
+  rt <- simulate_design(spec)$RT
+  scaled <- calibrate_response(spec, 1, tune = "all", scale_intercept = TRUE)
+  k <- scaled$response$sigma / 30
+  expect_identical(scaled$response$round, 3)
+  # The same data in other units, up to the rounding of each.
+  expect_lt(max(abs(simulate_design(scaled)$RT - k * rt)), 0.5 * k + 0.0005 + 1e-9)
+  # Holding the intercept changes the location only.
+  expect_identical(calibrate_response(spec, 1, tune = "all")$response$round, 3)
+  # The ex-Gaussian is on the response's scale as well.
+  spec$spec_version <- "0.3"
+  spec$response <- list(family = "exgaussian", name = "RT", sigma = 30, beta = 40, round = 1)
+  expect_identical(calibrate_response(spec, 1, tune = "all")$response$round, 4)
+  # A larger scale needs no more decimals, a design without rounding gets none, and the lognormal
+  # families, whose response keeps its units, keep their rounding.
+  spec$response <- list(family = "gaussian", name = "RT", sigma = 30, round = 2)
+  expect_identical(calibrate_response(spec, 1e6, tune = "all")$response$round, 2)
+  spec$response$round <- NULL
+  expect_null(calibrate_response(spec, 1, tune = "all")$response$round)
+  rts <- load_spec(pilotr_example("crossed_mixed_rt"))
+  rts$response$round <- 0
+  expect_identical(calibrate_response(rts, 0.01, tune = "all")$response$round, 0)
+})

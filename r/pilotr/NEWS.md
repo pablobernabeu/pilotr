@@ -73,6 +73,11 @@
   whole run with 'data are essentially constant'. It is significant when the two
   groups differ and not when they are equal.
 
+* `calibrate_response(tune = "all")` raises `round` when it shrinks a Gaussian or
+  ex-Gaussian response. A reaction time recorded to whole milliseconds and
+  calibrated to a variance of 1 was rounded to whole standard deviations, which
+  halved the power of the design.
+
 # pilotr 0.4.0
 
 ## Upgrading from the previous release (0.3.1)
