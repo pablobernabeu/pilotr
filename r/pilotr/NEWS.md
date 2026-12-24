@@ -11,6 +11,11 @@
   then put another correlation in place of one of them. With 1, 0.5 and -0.5
   among three terms, it simulated 0.5 for the -0.5.
 
+* `build_spec()` warns when a Gaussian or ex-Gaussian response has a residual
+  standard deviation below 0.0001, as an amplitude in volts has. The response is
+  recorded to four decimals, so every simulated value was 0 and power was 0,
+  with no message.
+
 * `spec_from_model()` refuses a fit with prior weights or an offset, saying how
   to refit the model, where it ignored both, so that `sigma` or the intercept
   of the specification was wrong and an offset could become a predictor.

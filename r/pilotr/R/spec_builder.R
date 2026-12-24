@@ -56,7 +56,10 @@ default_response_name <- function(family) {
 #'   within design with items, and is ignored in any other design.
 #' @details
 #' A response of the Gaussian, lognormal, shifted lognormal or ex-Gaussian family is rounded to
-#' four decimals, and a `beta` response is left unrounded. Rounding moves every proportion near 0
+#' four decimals, and a `beta` response is left unrounded. A warning says so when the residual
+#' standard deviation of a Gaussian or ex-Gaussian response is below 0.0001, as it is for an
+#' amplitude in volts, because four decimals then leave little or nothing of the response. For a
+#' `beta` response, rounding moves every proportion near 0
 #' or 1 onto the nearest value inside the interval at that many decimals. At four decimals, 9.8% of the
 #' 40,000 rows of a design with `phi = 0.8` landed on 0.0001 or 0.9999, and rows at such a bound
 #' dominate a Beta likelihood (see [brms_bridge()]). Unrounded, the data keep the distribution the
@@ -126,6 +129,13 @@ build_spec <- function(p) {
   if (p$family %in% c("gaussian", "lognormal", "shifted_lognormal", "exgaussian")) {
     resp$sigma <- p$sigma
     resp$round <- 4L
+    # A response measured in small units, such as an amplitude in volts, can be 0 in every row at
+    # four decimals.
+    noise <- switch(p$family, gaussian = p$sigma, exgaussian = sqrt(p$sigma^2 + p$beta^2), NA_real_)
+    if (isTRUE(noise > 0 && noise < 1e-4))
+      warning("build_spec() rounds the response to 4 decimals, which is coarser than its residual ",
+              "standard deviation of ", .num_g(noise), ". Set more decimals in `spec$response$round`, ",
+              "or state the response in smaller units, such as microvolts for volts.", call. = FALSE)
   }
   if (p$family == "shifted_lognormal") resp$shift <- p$shift
   # The ex-Gaussian's exponential scale, which validate_spec() requires along with sigma.
