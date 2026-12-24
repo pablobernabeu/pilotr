@@ -28,10 +28,11 @@
 # through a format meant for doubles.
 .prior_width <- function(x) sprintf("%.4g", as.numeric(x))
 
-# An interaction key's parts as a set, so that "cond:age" and "age:cond" compare equal.
+# An interaction key's parts as a set, so that "cond:age" and "age:cond" compare equal. A radix
+# sort refuses text beyond ASCII that carries no encoding mark.
 .part_set <- function(keys) {
   vapply(strsplit(as.character(keys), ":", fixed = TRUE),
-         function(p) paste(sort(p, method = "radix"), collapse = ":"), character(1))
+         function(p) paste(sort(enc2utf8(p), method = "radix"), collapse = ":"), character(1))
 }
 
 # The names brms gives the fixed coefficients, keyed by the specification's names.
@@ -40,14 +41,19 @@
 # parts in the order they first appear in the formula. A specification that lists `age` before
 # `cond` therefore has a coefficient brms calls "age:cond", whatever order the key "cond:age"
 # gives, and a prior or a hypothesis written for "cond:age" names nothing brms has, so brm()
-# stops. Each key maps to the term label with the same set of parts. A key that R cannot read as
-# a formula term keeps its own spelling, since the formula that carries it cannot work either.
+# stops. Each key maps to the term label with the same set of parts, and a key without one keeps
+# its own spelling. terms() deparses its labels, which loses their encoding mark and, in a session
+# that cannot show every letter, the letters, so each part goes through it under a plain name.
 .brms_labels <- function(keys) {
   keys <- as.character(keys)
   if (!length(keys)) return(stats::setNames(character(0), character(0)))
-  labs <- tryCatch(attr(stats::terms(stats::reformulate(keys)), "term.labels"),
-                   error = function(e) keys)
-  hit <- match(.part_set(keys), .part_set(labs))
+  parts <- strsplit(keys, ":", fixed = TRUE)
+  known <- unique(unlist(parts))
+  plain <- vapply(parts, function(p) paste0("v", match(p, known), collapse = ":"), character(1))
+  labs <- attr(stats::terms(stats::reformulate(plain)), "term.labels")
+  hit <- match(.part_set(plain), .part_set(labs))
+  labs <- vapply(strsplit(labs, ":", fixed = TRUE), function(p)
+    paste(known[as.integer(substring(p, 2L))], collapse = ":"), character(1))
   stats::setNames(ifelse(is.na(hit), keys, labs[hit]), keys)
 }
 

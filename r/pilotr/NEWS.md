@@ -54,6 +54,10 @@
 * `spec_from_model()` reads a pilot whose formula has a column in backticks,
   such as `log-freq`, where it stopped with an invalid specification.
 
+* `brms_bridge()` and `generate_design_analysis()` accept a coefficient whose
+  name has a letter beyond ASCII, such as `condición`, on which they stopped
+  with an error about the character encoding.
+
 # pilotr 0.4.0
 
 ## Upgrading from the previous release (0.3.1)
