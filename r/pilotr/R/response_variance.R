@@ -513,9 +513,12 @@ calibrate_response <- function(spec, target_var = 1, tune = c("sigma", "all"),
   if (identical(family, "exgaussian")) spec[["response"]][["beta"]] <- beta * k
   # These two families put the response itself on the new scale, where the decimals that recorded
   # milliseconds could leave nothing but whole standard deviations. A smaller scale therefore gets
-  # as many more decimals as the factor takes away.
+  # as many more decimals as the factor takes away. The allowance of 1e-9 keeps rounding error from
+  # adding one, as when the design already meets the target and the factor falls just short of 1.
   ndp <- spec[["response"]][["round"]]
-  if (family %in% c("gaussian", "exgaussian") && !is.null(ndp) && k < 1)
-    spec[["response"]][["round"]] <- ndp + ceiling(-log10(k))
+  if (family %in% c("gaussian", "exgaussian") && !is.null(ndp)) {
+    more <- ceiling(-log10(k) - 1e-9)
+    if (more > 0) spec[["response"]][["round"]] <- ndp + more
+  }
   spec
 }

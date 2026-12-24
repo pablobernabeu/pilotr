@@ -259,3 +259,20 @@ test_that("a response recorded to whole units keeps its precision when its scale
   rts$response$round <- 0
   expect_identical(calibrate_response(rts, 0.01, tune = "all")$response$round, 0)
 })
+
+test_that("calibrating a design that meets the target leaves its rounding alone", {
+  # The factor of a repeated call is 1 but for rounding, and one just below 1 added a decimal, so the
+  # simulated responses changed although nothing was rescaled.
+  spec <- load_spec(pilotr_example("between_2group_gaussian"))
+  once <- calibrate_response(spec, 1, tune = "all")
+  again <- once
+  for (i in 1:7) {
+    again <- calibrate_response(again, 1, tune = "all")
+    expect_identical(again$response$round, once$response$round)
+  }
+  expect_equal(again, once, tolerance = 1e-12)
+  # A target a hundred or a thousand times smaller in standard deviation takes as many decimals.
+  for (places in 1:4)
+    expect_identical(calibrate_response(once, 100^-places, tune = "all")$response$round,
+                     once$response$round + places)
+})
