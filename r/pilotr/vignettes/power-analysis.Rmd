@@ -362,7 +362,7 @@ illustrative.
 
 ```{r}
 spec_file <- file.path(tempdir(), "priming.json")
-writeLines(spec_json(spec_c), spec_file)
+writeLines(spec_json(spec_c), spec_file, useBytes = TRUE)
 power_report(pm, solved = solved, spec_file = spec_file,
              justification = c(effect = paste(
                "A difference of 0.06 on the log scale, about 6% of the reaction time less",
@@ -377,7 +377,7 @@ rejection rate shows whether the test holds its level in this design.
 ```{r, eval = FALSE}
 at_n <- spec_c
 at_n$units$subject$n <- solved$n
-writeLines(spec_json(at_n), "priming.json")
+writeLines(spec_json(at_n), "priming.json", useBytes = TRUE)
 null_n <- at_n
 null_n$fixed$coefficients$effect <- 0
 report <- power_report(power_mixed(at_n, n_sims = 500), solved = solved,

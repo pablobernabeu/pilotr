@@ -83,6 +83,16 @@
   swept values then have the name of the column of focal effects, and the call
   that the help page recommends stopped with 'no focal effect named'.
 
+* The scripts from `generate_design_analysis()` and `generate_r_script()` keep
+  accented labels in every locale. In a C locale, as in many batch jobs, the
+  saved script held '<U+00E1>' for an accented letter, and a script saved
+  elsewhere was misread, so the data had other labels. A script whose model has
+  such letters in its names says in its header that it needs a UTF-8 locale.
+
+* The no-code app reads a pasted specification and writes its downloads as UTF-8
+  in every locale, and the examples save a specification with
+  `writeLines(spec_json(spec), file, useBytes = TRUE)` for the same reason.
+
 # pilotr 0.4.0
 
 ## Upgrading from the previous release (0.3.1)

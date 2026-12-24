@@ -379,7 +379,9 @@ server <- function(input, output, session) {
       # data), which is exactly what load_spec()'s validation refuses. validate() surfaces the
       # message in every output that reads the spec.
       spec <- tryCatch({
-        tf <- tempfile(fileext = ".json"); writeLines(txt, tf); load_spec(tf)
+        # As UTF-8, which load_spec() reads, whatever the session's locale.
+        tf <- tempfile(fileext = ".json")
+        writeLines(enc2utf8(txt), tf, useBytes = TRUE); load_spec(tf)
       }, error = function(e) e)
       if (inherits(spec, "error")) validate(need(FALSE, conditionMessage(spec)))
       return(spec)
@@ -476,7 +478,7 @@ server <- function(input, output, session) {
     con <- base::file(file, open = "wb")
     on.exit(close(con), add = TRUE)
     if (!endsWith(text, "\n")) text <- paste0(text, "\n")
-    writeLines(text, con, sep = "")
+    writeLines(enc2utf8(text), con, sep = "", useBytes = TRUE)
   }
 
   # A download is named after the specification it holds, with "design" standing in for an empty

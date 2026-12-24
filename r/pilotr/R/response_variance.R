@@ -242,7 +242,7 @@ response_variance <- function(spec) {
     Sigma <- re$L %*% t(re$L)
     # x collects the intercept (always 1) and this group's slope columns, per row.
     X <- cbind(1, if (length(re$cols) > 1L)
-      do.call(cbind, columns[re$cols[-1L]]) else NULL)
+      do.call(cbind, unname(columns[re$cols[-1L]])) else NULL)
     # mean over rows of x' Sigma x, which averages over the random-effect distribution exactly.
     M <- crossprod(X) / nrow(X)
     out[[g]] <- sum(Sigma * M)

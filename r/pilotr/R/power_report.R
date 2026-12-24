@@ -96,7 +96,7 @@
 #' # n_sims is small so the example runs quickly. Use 200 or more for real planning.
 #' res <- power_design(spec, n_sims = 50)
 #' spec_file <- tempfile(fileext = ".json")
-#' writeLines(spec_json(spec), spec_file)
+#' writeLines(spec_json(spec), spec_file, useBytes = TRUE)
 #' power_report(res, spec_file = spec_file,
 #'   justification = "Half a standard deviation, the smallest difference worth acting on.")
 #' @seealso [target_n()] for the sample size a curve implies, and [design_conditions()] for the

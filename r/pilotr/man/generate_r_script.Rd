@@ -40,7 +40,8 @@ the numbers stay as readable as in the specification file. Written as R literals
 be left to R's own parser. On a build without long-double arithmetic, such as R on Apple
 silicon, that parser can read a 17-digit decimal one unit in the last place away. \code{deparse()}
 is no alternative either, since it prints 15 significant digits and \code{deparse(1/3)} reads back
-as a different double.
+as a different double. Letters beyond ASCII are written as JSON's \verb{\\u} escapes, which
+\code{\link[=load_spec]{load_spec()}} reads as those letters whatever the locale the script runs in.
 }
 \examples{
 spec <- build_spec(list(name = "demo", seed = 1, design_kind = "between",

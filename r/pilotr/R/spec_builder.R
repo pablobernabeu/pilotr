@@ -353,6 +353,11 @@ build_spec <- function(p) {
 #'   factor_name = "group", lev1 = "a", lev2 = "b", n_subject = 20,
 #'   intercept = 0, effect = 0.5, family = "gaussian", resp_name = "", sigma = 1))
 #' cat(spec_json(spec))
+#'
+#' # A specification file is UTF-8. With useBytes = TRUE, writeLines() writes the text as it is,
+#' # where it would otherwise change letters beyond ASCII in a session with another encoding.
+#' f <- tempfile(fileext = ".json")
+#' writeLines(spec_json(spec), f, useBytes = TRUE)
 #' @export
 spec_json <- function(spec) {
   tag <- .free_number_tag(spec)
@@ -376,6 +381,22 @@ spec_json <- function(spec) {
   sprintf("jsonlite::fromJSON(\"%s\")", .shortest_double(z))
 }
 
+# JSON with every character beyond ASCII written as its \uXXXX escape, a surrogate pair beyond the
+# basic plane, as it is embedded in a script. R takes the bytes of such a character in a script
+# for others unless the session's locale is UTF-8, which a batch job's often is not, while a JSON
+# reader reads the escape alike everywhere.
+.ascii_json <- function(txt) {
+  cp <- utf8ToInt(enc2utf8(txt))
+  if (anyNA(cp) || all(cp < 128L)) return(txt)
+  chars <- intToUtf8(cp, multiple = TRUE)
+  chars[cp >= 128L] <- vapply(cp[cp >= 128L], function(p) {
+    if (p < 65536L) return(sprintf("\\u%04x", p))
+    p <- p - 65536L
+    sprintf("\\u%04x\\u%04x", 55296L + p %/% 1024L, 56320L + p %% 1024L)
+  }, character(1))
+  paste(chars, collapse = "")
+}
+
 # Text as an R raw string, which the parser takes character for character, quotation marks and
 # backslashes included (R >= 4.0.0). Dashes are added to the delimiter until its closing form, a
 # parenthesis, the dashes and a quotation mark, occurs nowhere in the text.
@@ -394,6 +415,19 @@ spec_json <- function(spec) {
   else paste0("`", gsub("([\\\\`])", "\\\\\\1", n), "`")
 }
 
+# Text as an R string. encodeString() writes a letter that the session's locale cannot show as
+# '<U+00E1>', so it is given the ASCII characters alone, and the others stand as they are.
+.r_string <- function(x) {
+  vapply(as.character(x), function(s) {
+    cp <- utf8ToInt(enc2utf8(s))
+    if (anyNA(cp) || all(cp < 128L)) return(encodeString(s, quote = "\""))
+    chars <- intToUtf8(cp, multiple = TRUE)
+    near <- encodeString(chars[cp < 128L], quote = "\"")
+    chars[cp < 128L] <- substr(near, 2L, nchar(near) - 1L)
+    paste0("\"", paste(chars, collapse = ""), "\"")
+  }, character(1), USE.NAMES = FALSE)
+}
+
 # An R value as an R expression, built term by term so that every number goes through
 # .num_literal(). deparse() would be shorter but silently rounds the numbers.
 .r_literal <- function(x) {
@@ -406,7 +440,7 @@ spec_json <- function(spec) {
     }, character(1))
     return(paste0("list(", paste(parts, collapse = ", "), ")"))
   }
-  v <- if (is.character(x)) encodeString(x, quote = "\"")
+  v <- if (is.character(x)) .r_string(x)
   else if (is.logical(x)) ifelse(is.na(x), "NA", ifelse(x, "TRUE", "FALSE"))
   else if (is.integer(x)) ifelse(is.na(x), "NA_integer_", paste0(format(x), "L"))
   else vapply(x, .num_literal, character(1))
@@ -439,7 +473,8 @@ spec_json <- function(spec) {
 #' be left to R's own parser. On a build without long-double arithmetic, such as R on Apple
 #' silicon, that parser can read a 17-digit decimal one unit in the last place away. `deparse()`
 #' is no alternative either, since it prints 15 significant digits and `deparse(1/3)` reads back
-#' as a different double.
+#' as a different double. Letters beyond ASCII are written as JSON's `\u` escapes, which
+#' [load_spec()] reads as those letters whatever the locale the script runs in.
 #'
 #' @param spec A design specification (list), as produced by [build_spec()], or the path of a
 #'   specification file for [load_spec()] to read.
@@ -466,7 +501,7 @@ generate_r_script <- function(spec) {
     "library(pilotr)\n\n",
     "# The specification as spec_json() writes it. load_spec() reads it with jsonlite, which\n",
     "# recovers every number exactly on every build of R.\n",
-    "spec <- load_spec(", .r_raw_string(spec_json(spec)), ")\n\n",
+    "spec <- load_spec(", .r_raw_string(.ascii_json(spec_json(spec))), ")\n\n",
     "data <- simulate_design(spec)              # analysis-ready data frame\n",
     "# write.csv(data, \"data.csv\", row.names = FALSE)\n",
     hint[["analysis"]]
@@ -489,7 +524,7 @@ generate_r_script <- function(spec) {
       analysis = "# pow <- power_design(spec, n_sims = 1000)   # power with Type S and Type M\n"))
   if (isTRUE(spec[["response"]][["family"]] %in% c("ordinal", "beta"))) {
     focal <- names(spec[["fixed"]][["coefficients"]])
-    focal <- if (length(focal)) encodeString(focal[1L], quote = "\"") else "..."
+    focal <- if (length(focal)) .r_string(focal[1L]) else "..."
     return(list(install = cran, analysis = sprintf(paste0(
       "# generate_design_analysis(spec, focal = %s, file = \"design_analysis.R\")   ",
       "# Bayesian design analysis on the link scale\n"), focal)))

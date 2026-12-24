@@ -178,6 +178,24 @@ testServer(app = stage, {
         "browser app: a pasted three-level design plots its three groups")
 })
 
+# A specification file is UTF-8 whatever the locale. In a C locale, the app staged a pasted
+# specification and wrote its downloads with '<U+00E1>' for an accented letter.
+testServer(app = stage, {
+  do.call(session$setInputs, start_inputs)
+  labels <- c("f\u00e1cil", "dif\u00edcil")
+  accented <- jsonlite::fromJSON(pasted_designs()$three, simplifyVector = FALSE)
+  accented$factors[[1]]$levels[1:2] <- labels
+  accented <- as.character(jsonlite::toJSON(accented, auto_unbox = TRUE, digits = NA))
+  locale <- Sys.getlocale("LC_CTYPE")
+  suppressWarnings(Sys.setlocale("LC_CTYPE", "C"))
+  got <- tryCatch({
+    session$setInputs(use_pasted = TRUE, pasted = accented, simulate = 1)
+    load_spec(output$dl_spec)
+  }, error = function(e) NULL, finally = suppressWarnings(Sys.setlocale("LC_CTYPE", locale)))
+  check(identical(unlist(got$factors[[1]]$levels)[1:2], labels),
+        "browser app: a pasted specification keeps its accented labels in a C locale")
+})
+
 # Counterbalanced lists, offered for a within design with items, write the specification 0.4 field.
 # A box that a change of design hides keeps its value, so build_spec() ignores it where it cannot
 # apply. tests/test_app_server.R makes the same checks of the installed app.

@@ -377,7 +377,9 @@ server <- function(input, output, session) {
   current_spec <- reactive({
     if (isTRUE(input$use_pasted) && nzchar(trimws(input$pasted %||% ""))) {
       spec <- tryCatch({
-        tf <- tempfile(fileext = ".json"); writeLines(input$pasted, tf); load_spec(tf)
+        # As UTF-8, which load_spec() reads, whatever the session's locale.
+        tf <- tempfile(fileext = ".json")
+        writeLines(enc2utf8(input$pasted), tf, useBytes = TRUE); load_spec(tf)
       }, error = function(e) e)
       if (inherits(spec, "error")) { parse_error(conditionMessage(spec)); return(NULL) }
       parse_error(NULL); spec
@@ -658,7 +660,7 @@ server <- function(input, output, session) {
     con <- base::file(file, open = "wb")
     on.exit(close(con), add = TRUE)
     if (!endsWith(text, "\n")) text <- paste0(text, "\n")
-    writeLines(text, con, sep = "")
+    writeLines(enc2utf8(text), con, sep = "", useBytes = TRUE)
   }
 
   # ---- reproducible R script ----

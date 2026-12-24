@@ -39,4 +39,9 @@ spec <- build_spec(list(name = "demo", seed = 1, design_kind = "between",
   factor_name = "group", lev1 = "a", lev2 = "b", n_subject = 20,
   intercept = 0, effect = 0.5, family = "gaussian", resp_name = "", sigma = 1))
 cat(spec_json(spec))
+
+# A specification file is UTF-8. With useBytes = TRUE, writeLines() writes the text as it is,
+# where it would otherwise change letters beyond ASCII in a session with another encoding.
+f <- tempfile(fileext = ".json")
+writeLines(spec_json(spec), f, useBytes = TRUE)
 }

@@ -53,7 +53,10 @@ from the directory the parts were saved into.}
 
 \item{file}{Optional path. When given, the script is also written there, byte for byte
 with LF line endings and a single trailing newline on every platform, and returned
-invisibly.}
+invisibly. The file is UTF-8 whatever the locale, and the embedded specification holds
+letters beyond ASCII as \verb{\\u} escapes, so the script reads the same labels in a C locale. With
+such letters in the name of a coefficient, a grouping factor or the response, which the model
+has to hold as they are, it runs only in a UTF-8 locale, as its header then says.}
 }
 \value{
 A length-one character string holding the emitted script, invisibly when \code{file} is given.
