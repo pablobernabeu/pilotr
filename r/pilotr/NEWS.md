@@ -58,6 +58,11 @@
   name has a letter beyond ASCII, such as `condición`, on which they stopped
   with an error about the character encoding.
 
+* The script from `generate_design_analysis()` records an infinite Bayes factor
+  for the effect when the posterior density at zero is estimated as 0 or less.
+  It recorded `NA` and the verdict 'inconclusive' in such replicates, which have
+  the strongest evidence for the effect, so `p_supported` came out too low.
+
 # pilotr 0.4.0
 
 ## Upgrading from the previous release (0.3.1)

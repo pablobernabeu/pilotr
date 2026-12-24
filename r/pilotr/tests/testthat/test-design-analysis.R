@@ -172,3 +172,34 @@ test_that("the aggregator combines one run and refuses to pool two", {
   saveRDS(da_row(2)[, 1:11], file.path(dir, "design_analysis_rep0002.rds"))
   expect_error(eval(parse(text = agg), envir = new.env()), "do not share a column set")
 })
+
+# The Bayes factor for the null is a density estimate at zero. When zero lies far from every draw,
+# the estimate is 0 or, from rounding, slightly negative. The script took either for a missing
+# value, so the strongest evidence for an effect was scored 'inconclusive'.
+test_that("a posterior density of zero at the null is the strongest evidence for the effect", {
+  lines <- strsplit(generate_design_analysis(pilotr_example("crossed_mixed_rt"), "cond"),
+                    "\n", fixed = TRUE)[[1]]
+  from <- grep("^  bf_null +<- ", lines)
+  to <- grep('^    else "inconclusive"$', lines)
+  expect_length(c(from, to), 2L)
+  hdi <- grep("^hdi <- function", lines)
+  code <- parse(text = c("{", lines[hdi:(hdi + 7L)], lines[from:to], "}"))
+  decide <- function(ratio, post) {
+    env <- list2env(list(h = list(hypothesis = list(Evid.Ratio = ratio)), post = post,
+                         ci_mass = 0.95, rope = 0.05, bf_threshold = 10, gate_ok = TRUE))
+    eval(code, env)
+    mget(c("bf_null", "bf_effect", "verdict"), envir = env)
+  }
+  clear <- seq(0.4, 0.6, length.out = 200)
+  for (ratio in c(0, -1e-20))
+    expect_identical(decide(ratio, clear),
+                     list(bf_null = 0, bf_effect = Inf, verdict = "supported"))
+  # The other cases are as they were.
+  expect_identical(decide(0.01, clear), list(bf_null = 0.01, bf_effect = 100,
+                                             verdict = "supported"))
+  expect_identical(decide(20, clear / 100)$verdict, "null")
+  expect_identical(decide(0, clear - 0.4)$verdict, "inconclusive")
+  expect_identical(decide(NA_real_, clear), list(bf_null = NA_real_, bf_effect = NA_real_,
+                                                 verdict = "inconclusive"))
+  expect_identical(decide(Inf, clear)$bf_effect, NA_real_)
+})
