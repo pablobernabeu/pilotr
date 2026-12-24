@@ -143,9 +143,12 @@ the model without the weights, and subtract an offset from the response before f
 
 Whether a numeric column of the model frame was a contrast-coded factor or a continuous
 covariate is not recorded anywhere in a fitted model, so it is inferred here. A column that is
-a factor, a character vector or a logical vector is treated as categorical and its own
-contrast coding is read with \code{\link[stats:contrasts]{stats::contrasts()}}, which makes the emitted contrast-column
-names agree with the coefficient names lme4 produced. A numeric column with exactly two
+a factor, a character vector or a logical vector is treated as categorical. Its contrast coding
+is the one the model was fitted with, whether that came from the column, the \code{contrasts} argument
+or the option of that name, which makes the emitted contrast-column names agree with the
+coefficient names lme4 produced. lme4 applies the \code{contrasts} argument to the fixed effects
+only, so a factor whose random slope has another coding is refused. Set the coding on the data
+column, with \code{contrasts(data$cond) <- "contr.sum"} for example. A numeric column with exactly two
 distinct values is also treated as categorical, on the reasoning that a two-valued numeric
 predictor in a factorial experiment is a coded factor far more often than it is a covariate.
 Any other numeric column becomes a continuous predictor, with \code{mean} and \code{sd} taken from the

@@ -25,6 +25,13 @@
   variation. It recorded the term as groups of whole subjects, or took its
   groups for the subjects, so that power could be far too high.
 
+* `spec_from_model()` reads the contrasts a model was fitted with, including
+  those given by the `contrasts` argument or option. It read the coding of the
+  data column, so a 0/1 factor fitted with `contr.sum` came back with half its
+  effect and the opposite sign, and other factors stopped the call. A factor
+  whose random slope has another coding than its fixed effect, as the argument
+  gives it, is refused, with advice to set the coding on the column.
+
 # pilotr 0.4.0
 
 ## Upgrading from the previous release (0.3.1)

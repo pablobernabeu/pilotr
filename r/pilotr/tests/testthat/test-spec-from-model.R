@@ -810,6 +810,87 @@ test_that("spec_from_model refuses a grouping factor that divides both units", {
   expect_equal(se, sqrt(stats::vcov(crossed)["condb", "condb"]), tolerance = 0.01)
 })
 
+test_that("spec_from_model reads the contrasts that the model was fitted with", {
+  skip_if_not_installed("lme4")
+  set.seed(1)
+  d <- expand.grid(item = 1:8, subject = 1:12, primed = factor(0:1),
+                   size = factor(c("s", "m", "l")))
+  d$rt <- 600 - 40 * (d$primed == 1) + 25 * (d$size == "l") + rnorm(12, 0, 50)[d$subject] +
+    rnorm(8, 0, 20)[d$item] + rnorm(576, 0, 100)
+  d$word <- as.character(d$size)
+  # The mean of each level of the one factor in the specification, and the model's own.
+  spec_means <- function(rec) {
+    f <- rec$factors[[1]]
+    by_column <- lapply(names(f$contrasts),
+                        function(k) rec$fixed$coefficients[[k]] * f$contrasts[[k]])
+    stats::setNames(rec$fixed$intercept + Reduce(`+`, by_column), f$levels)
+  }
+  model_means <- function(fit) {
+    x <- stats::model.frame(fit)[[2]]
+    vapply(split(stats::predict(fit, re.form = NA), x), `[[`, 0, 1L)
+  }
+  same_means <- function(fit) {
+    rec <- suppressMessages(spec_from_model(fit))
+    expect_equal(spec_means(rec), model_means(fit), tolerance = 1e-10)
+    rec
+  }
+  # With the levels 0 and 1, the column 'primed1' of sum coding was read with treatment coding,
+  # which halved the effect and turned its sign round. Other levels stopped the call.
+  f <- rt ~ primed + (1 | subject) + (1 | item)
+  rec <- same_means(lme4::lmer(f, data = d, contrasts = list(primed = "contr.sum")))
+  expect_identical(rec$factors[[1]]$contrasts, list(primed1 = c(1, -1)))
+  same_means(lme4::lmer(rt ~ word + (1 | subject) + (1 | item), data = d,
+                        contrasts = list(word = stats::contr.helmert)))
+  # The option may be set for the fit alone.
+  old <- options(contrasts = c("contr.sum", "contr.poly"))
+  summed <- tryCatch(suppressMessages(lme4::lmer(rt ~ primed + (1 + primed | subject), data = d)),
+                     finally = options(old))
+  rec <- same_means(summed)
+  expect_identical(names(rec$random$subject$slopes), "primed1")
+  # A matrix with fewer columns than the factor has degrees of freedom, whether it comes with the
+  # argument or with the column.
+  one <- matrix(c(-1, 0, 1) / 2, 3, dimnames = list(NULL, ".trend"))
+  f <- rt ~ size + (1 | subject) + (1 | item)
+  by_argument <- same_means(lme4::lmer(f, data = d, contrasts = list(size = one)))
+  stats::contrasts(d$size, 1) <- one
+  by_column <- same_means(lme4::lmer(f, data = d))
+  expect_identical(by_argument$factors[[1]]$contrasts, list(size.trend = c(-0.5, 0, 0.5)))
+  expect_equal(by_argument, by_column)
+})
+
+test_that("spec_from_model refuses a coding that the random slope does not share", {
+  skip_if_not_installed("lme4")
+  set.seed(2)
+  d <- expand.grid(item = 1:8, subject = 1:12, primed = factor(0:1))
+  d$rt <- 600 - 40 * (d$primed == 1) + rnorm(12, 0, 50)[d$subject] +
+    rnorm(12, 0, 60)[d$subject] * (d$primed == 1) + rnorm(192, 0, 100)
+  # lme4 applies the `contrasts` argument to the fixed effects only. The slope 'primed1' then
+  # belongs to a column of 0 and 1, and the effect 'primed1' to one of 1 and -1.
+  f <- rt ~ primed + (1 + primed | subject)
+  fit <- suppressMessages(lme4::lmer(f, data = d, contrasts = list(primed = "contr.sum")))
+  expect_error(suppressMessages(spec_from_model(fit)), paste0(
+    "spec_from_model() cannot carry the coding of 'primed'. The `contrasts` argument gave it to ",
+    "the fixed effects only, and the random slope of 'primed' kept the coding of the data column. ",
+    "Set the coding on the column, which has to be a factor, as in contrasts(data$primed) <- ",
+    "\"contr.sum\", and refit the model without the argument."), fixed = TRUE)
+  own <- matrix(c(-0.5, 0.5), 2)
+  fit <- suppressMessages(lme4::lmer(f, data = d, contrasts = list(primed = own)))
+  expect_error(suppressMessages(spec_from_model(fit)),
+               "contrasts(data$primed) <- m for a matrix m, and refit", fixed = TRUE)
+  # The same coding given twice is no obstacle.
+  fit <- suppressMessages(lme4::lmer(f, data = d, contrasts = list(primed = "contr.treatment")))
+  rec <- suppressMessages(spec_from_model(fit))
+  expect_identical(rec$factors[[1]]$contrasts, list(primed1 = c(0, 1)))
+  # Set on the column as the message says, the coding serves both parts, and the specification gives
+  # the standard error of the effect, here half the difference between the conditions.
+  stats::contrasts(d$primed) <- "contr.sum"
+  fit <- suppressMessages(lme4::lmer(f, data = d))
+  rec <- suppressMessages(spec_from_model(fit))
+  expect_identical(rec$factors[[1]]$contrasts, list(primed1 = c(1, -1)))
+  se <- sqrt(rec$random$subject$slopes$primed1^2 / 12 + rec$response$sigma^2 / 192)
+  expect_equal(se, sqrt(stats::vcov(fit)["primed1", "primed1"]), tolerance = 1e-3)
+})
+
 test_that("spec_from_model refuses what it cannot read, saying what to do instead", {
   skip_if_not_installed("lme4")
   # No random effects: the part of a specification hardest to guess is missing.

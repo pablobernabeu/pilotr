@@ -80,9 +80,9 @@
 }
 
 # The variables of a fit's formula by the part they play, each named as model.frame() names its
-# column. `design` holds those of the fixed effects and of the random slopes, and `grouping` those
-# of the grouping factors, such as 'site' and 'subject' for (1 | site/subject). A variable can be in
-# both, as 'site' is when it has a fixed effect too.
+# column. `slopes` holds those of the random slopes, `design` those and the variables of the fixed
+# effects, and `grouping` those of the grouping factors, such as 'site' and 'subject' for
+# (1 | site/subject). A variable can be in several, as 'site' is when it has a fixed effect too.
 .formula_variables <- function(fit) {
   vars <- function(side) {
     tt <- stats::terms(stats::as.formula(call("~", side)), allowDotAsName = TRUE)
@@ -90,8 +90,9 @@
   }
   random <- .random_terms(stats::formula(fit)[[3L]])
   sides <- function(i) unlist(lapply(random, function(term) vars(term[[i]])))
-  list(design = unique(c(vars(stats::formula(fit, fixed.only = TRUE)[[3L]]), sides(2L))),
-       grouping = unique(sides(3L)))
+  slopes <- unique(sides(2L))
+  list(design = unique(c(vars(stats::formula(fit, fixed.only = TRUE)[[3L]]), slopes)),
+       slopes = slopes, grouping = unique(sides(3L)))
 }
 
 # Every way `cn` could be split at its underscores into two or more parts, finest split first.
@@ -282,6 +283,35 @@
 .level_label <- function(z) {
   s <- .shortest_double(z)
   if (is.null(s)) format(z) else s
+}
+
+# The contrast matrix of the factor `f`, the model-frame column `cn`, as the fit used it.
+#
+# The fit keeps the coding of its fixed effects beside their design matrix, as the name of a
+# contrast function or as a matrix. The column carries one only when its owner set it there. A
+# coding given by the `contrasts` argument, or by the option of that name, is therefore missing
+# from it, and the option may have changed since. Read with another coding, the coefficient
+# 'primed1' of a 0/1 factor under sum coding came back with half its effect and the opposite sign.
+# The stored coding is put back as an attribute, as `contrasts<-` would complete a matrix with
+# fewer columns than the factor has degrees of freedom.
+#
+# lme4 applies the `contrasts` argument to the fixed effects only, and codes a random slope as the
+# column is coded. Where the two differ, a specification would need two sets of columns for one
+# factor, perhaps under the same names, so the call stops.
+.fitted_contrasts <- function(f, cn, fit, has_slope) {
+  stored <- attr(lme4::getME(fit, "X"), "contrasts")[[cn]]
+  if (is.null(stored)) return(stats::contrasts(f))
+  fixed <- f
+  attr(fixed, "contrasts") <- stored
+  cm <- stats::contrasts(fixed)
+  if (has_slope && !is.null(stats::getCall(fit)$contrasts) &&
+      !isTRUE(all.equal(cm, stats::contrasts(f))))
+    stop("spec_from_model() cannot carry the coding of '", cn, "'. The `contrasts` argument gave ",
+         "it to the fixed effects only, and the random slope of '", cn, "' kept the coding of the ",
+         "data column. Set the coding on the column, which has to be a factor, as in ",
+         "contrasts(data$", cn, ") <- ", if (is.character(stored)) sprintf("\"%s\"", stored)
+         else "m for a matrix m", ", and refit the model without the argument.", call. = FALSE)
+  cm
 }
 
 # The factors placed between the same unit, merged into a single factor of cells.
@@ -548,9 +578,12 @@
 #'
 #' Whether a numeric column of the model frame was a contrast-coded factor or a continuous
 #' covariate is not recorded anywhere in a fitted model, so it is inferred here. A column that is
-#' a factor, a character vector or a logical vector is treated as categorical and its own
-#' contrast coding is read with [stats::contrasts()], which makes the emitted contrast-column
-#' names agree with the coefficient names lme4 produced. A numeric column with exactly two
+#' a factor, a character vector or a logical vector is treated as categorical. Its contrast coding
+#' is the one the model was fitted with, whether that came from the column, the `contrasts` argument
+#' or the option of that name, which makes the emitted contrast-column names agree with the
+#' coefficient names lme4 produced. lme4 applies the `contrasts` argument to the fixed effects
+#' only, so a factor whose random slope has another coding is refused. Set the coding on the data
+#' column, with `contrasts(data$cond) <- "contr.sum"` for example. A numeric column with exactly two
 #' distinct values is also treated as categorical, on the reasoning that a two-valued numeric
 #' predictor in a factorial experiment is a coded factor far more often than it is a covariate.
 #' Any other numeric column becomes a continuous predictor, with `mean` and `sd` taken from the
@@ -880,7 +913,7 @@ spec_from_model <- function(fit, name = NULL, seed = 1, n_subject = NULL, n_item
     const <- .constant_units(v, unit_group, flist)
     if (is.factor(v) || is.character(v) || is.logical(v)) {
       f <- if (is.factor(v)) v else factor(v)
-      cm <- stats::contrasts(f)
+      cm <- .fitted_contrasts(f, cn, fit, has_slope = cn %in% vars$slopes)
       lab <- colnames(cm)
       if (is.null(lab) || !all(nzchar(lab))) lab <- as.character(seq_len(ncol(cm)))
       contr <- stats::setNames(
