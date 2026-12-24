@@ -812,6 +812,24 @@ test_that("nested grouping factors keep the units that they name", {
   rec <- suppressMessages(spec_from_model(suppressWarnings(
     lme4::lmer(rt ~ cond + (1 | participant) + (1 | item), data = one))))
   expect_identical(attr(rec, "group_mapping"), c(participant = "subject", item = "item"))
+  # Written as one nested term, the participants' factor holds the name of the items. It was left
+  # out of the candidates, so the items became the subjects and the participants were refused.
+  nested <- function(...) attr(suppressMessages(spec_from_model(suppressWarnings(
+    lme4::lmer(stats::reformulate(c("cond", ...), "rt"), data = one)))), "group_mapping")
+  units <- c("participant:item" = "subject", item = "item")
+  expect_identical(nested("(1 | item/participant)"), units)
+  expect_identical(nested("(1 | item) + (1 | participant:item)"), units)
+  # A factor that sorts these participants and crosses the items is no candidate, since it would
+  # leave the participants divided.
+  one$day <- (one$participant - 1) %% 4 + 1
+  expect_identical(nested("(1 | item/participant)", "(1 | day)"), c(units, day = "day"))
+  expect_identical(nested("(1 | participant)", "(1 | item)", "(1 | day)"),
+                   c(participant = "subject", item = "item", day = "day"))
+  # A factor within the items does not displace participants who cross them.
+  d$version <- 2 * d$item + (d$subject <= 5)
+  expect_error(read("(1 | participant)", "(1 | item)", "(1 | version)"),
+               "cannot carry the random effects of 'version', whose groups hold neither",
+               fixed = TRUE)
 })
 
 test_that("the variables of a nested grouping factor are read however lme4 writes it", {
@@ -878,6 +896,75 @@ test_that("spec_from_model warns when each unit it takes is split by a design va
   expect_match(w, "took the 20 groups of 'item:cond' as the items. The same values", fixed = TRUE)
 })
 
+test_that("a condition that the fixed effects hold under another name is found in the data", {
+  skip_if_not_installed("lme4")
+  # model_data() gives the condition `cond` a contrast column `effect`, which is what the fixed
+  # effects hold, while the grouping factor can hold `cond` itself.
+  set.seed(4)
+  d <- expand.grid(item = 1:10, cond = factor(c("a", "b")), subject = 1:12)
+  d$effect <- ifelse(d$cond == "b", 0.5, -0.5)
+  d$age <- 20 + d$subject
+  d$rt <- 600 + 30 * d$effect + rnorm(12, 0, 50)[d$subject] + rnorm(10, 0, 40)[d$item] +
+    rnorm(24, 0, 60)[(d$subject - 1) * 2 + as.integer(d$cond)] + rnorm(240, 0, 80)
+  d$participant <- d$subject
+  read <- function(...) suppressMessages(spec_from_model(suppressWarnings(
+    lme4::lmer(stats::reformulate(c(...), "rt"), data = d))))
+  for (x in c("effect", "factor(cond)", "scale(effect)", "(cond == \"b\")")) {
+    w <- capture_warnings(rec <- read(x, "age", "(1 | subject:cond)", "(1 | item)"))
+    expect_length(w, 1L)
+    column <- sub("^[(](.*)[)]$", "\\1", x)
+    expect_match(w, paste0("24 groups of 'subject:cond' as the subjects, so '", column, "' varies"),
+                 fixed = TRUE)
+    expect_match(w, paste0("the random slope (1 + ", x, " | subject) in place"), fixed = TRUE)
+    # Beside a term for the subjects, the message proposes the slope that a formula can hold.
+    for (id in c("subject", "participant"))
+      expect_error(read(x, sprintf("(1 | %s)", id), sprintf("(1 | %s:cond)", id), "(1 | item)"),
+                   sprintf("in place of this term, (1 + %s | %s).", x, id), fixed = TRUE)
+  }
+  # Two contrast columns of a condition of three levels stand for it together.
+  d3 <- expand.grid(item = 1:9, cond = factor(c("a", "b", "c")), subject = 1:12)
+  d3$c1 <- c(-1, 1, 0)[d3$cond]
+  d3$c2 <- c(-1, 0, 1)[d3$cond]
+  d3$rt <- 600 + rnorm(12, 0, 50)[d3$subject] + rnorm(36, 0, 60)[interaction(d3$cond, d3$subject)] +
+    rnorm(324, 0, 80)
+  fit <- lme4::lmer(rt ~ c1 + c2 + (1 | subject) + (1 | subject:cond), data = d3)
+  expect_error(spec_from_model(fit), "in place of this term, (1 + c1 + c2 | subject).",
+               fixed = TRUE)
+  # The slope of two crossed contrasts holds the variation of four cells only with their
+  # interaction, whose standard error would otherwise be a third of what it is.
+  d4 <- expand.grid(trial = 1:6, cell = factor(1:4), subject = 1:15)
+  d4$a <- c(-0.5, 0.5, -0.5, 0.5)[d4$cell]
+  d4$b <- c(-0.5, -0.5, 0.5, 0.5)[d4$cell]
+  d4$rt <- 600 + rnorm(15, 0, 50)[d4$subject] + rnorm(60, 0, 60)[interaction(d4$cell, d4$subject)] +
+    rnorm(360, 0, 80)
+  fit <- lme4::lmer(rt ~ a * b + (1 | subject) + (1 | subject:cell), data = d4)
+  expect_error(spec_from_model(fit), "in place of this term, (1 + a * b | subject).", fixed = TRUE)
+  se <- function(m) sqrt(diag(as.matrix(stats::vcov(m))))[["a:b"]]
+  expect_equal(se(suppressMessages(suppressWarnings(
+    lme4::lmer(rt ~ a * b + (1 + a * b | subject), data = d4)))), se(fit), tolerance = 0.1)
+  # A trend does not hold the variation between sessions, so these are not a condition. Under the
+  # name that the trend has, the slope is that of the sessions as a factor.
+  s5 <- expand.grid(item = 1:6, session = 1:5, participant = 1:8)
+  s5$time <- s5$session * 1.5
+  s5$rt <- 600 + 5 * s5$time + rnorm(8, 0, 50)[s5$participant] + rnorm(6, 0, 40)[s5$item] +
+    rnorm(40, 0, 60)[(s5$participant - 1) * 5 + s5$session] + rnorm(240, 0, 60)
+  rec <- suppressMessages(spec_from_model(
+    lme4::lmer(rt ~ time + (1 | participant/session) + (1 | item), data = s5)))
+  expect_identical(attr(rec, "group_mapping"), c("session:participant" = "subject", item = "item",
+                                                 participant = "participant"))
+  fit <- lme4::lmer(rt ~ session + (1 | participant) + (1 | participant:session), data = s5)
+  expect_error(spec_from_model(fit), "in place of this term, (1 + factor(session) | participant).",
+               fixed = TRUE)
+  # A site groups the subjects, also when each site had one level of the condition.
+  s <- d[(d$subject <= 6) == (d$cond == "a"), ]
+  s$site <- as.integer(s$cond)
+  s$sid <- (s$subject - 1) %% 6 + 1
+  fit <- suppressWarnings(suppressMessages(
+    lme4::lmer(rt ~ effect + (1 | site/sid) + (1 | item), data = s)))
+  expect_no_warning(rec <- suppressMessages(spec_from_model(fit)))
+  expect_identical(rec$units$subject$n, 12L)
+})
+
 test_that("spec_from_model refuses a grouping factor that divides both units", {
   skip_if_not_installed("lme4")
   set.seed(4)
@@ -907,6 +994,18 @@ test_that("spec_from_model refuses a grouping factor that divides both units", {
                said("cond:participant", "(1 + cond | participant)"), fixed = TRUE)
   expect_error(spec_from_model(fit("(1 | participant)", "(1 | stim)", "(1 | stim:cond)")),
                said("stim:cond", "(1 + cond | stim)"), fixed = TRUE)
+  # Subjects or items that a nested factor gives take the slope over that factor.
+  d$site <- (d$subject - 1) %/% 6 + 1
+  d$set <- (d$item - 1) %/% 5 + 1
+  nested <- function(...) tryCatch(suppressWarnings(suppressMessages(spec_from_model(fit(...)))),
+                                   error = conditionMessage)
+  expect_identical(nested("(1 | site/subject)", "(1 | subject:cond)", "(1 | item)"),
+                   said("subject:cond", "(1 + cond | subject:site)"))
+  expect_identical(nested("(1 | subject)", "(1 | set/item)", "(1 | item:cond)"),
+                   said("item:cond", "(1 + cond | item:set)"))
+  # Numbers that restart in each site name other subjects, so no slope holds the variation.
+  d$sid <- (d$subject - 1) %% 6 + 1
+  expect_identical(nested("(1 | site/sid)", "(1 | sid:cond)", "(1 | item)"), said("sid:cond"))
   # No slope stands in for a term that holds both units.
   expect_error(spec_from_model(fit("(1 | subject)", "(1 | item)", "(1 | subject:item)")),
                said("subject:item"), fixed = TRUE)

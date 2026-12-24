@@ -18,7 +18,9 @@
 * `spec_from_model()` keeps a grouping factor named `item` as the items, as
   documented, where one with more levels than the participants became the
   subjects and the participants the items. A nested factor that holds the name
-  `item` or `subject`, as in `(1 | set/item)`, counts as that unit too.
+  `item` or `subject`, as in `(1 | set/item)`, counts as that unit too, and
+  participants nested in items, as in `(1 | item/participant)`, stay the
+  subjects.
 
 * `spec_from_model()` refuses a random term that divides the units beside a term
   for the units themselves, such as `(1 | subject:cond)` or `(1 | subject:item)`
@@ -26,7 +28,9 @@
   variation. It recorded the term as groups of whole subjects, or took its
   groups for the subjects, so that power could be far too high. Where
   `(1 | subject:cond)` is the only term for the subjects, a warning says that
-  its groups are taken as the subjects and `cond` as varying between them.
+  its groups are taken as the subjects and `cond` as varying between them. Both
+  messages also find a condition that the fixed effects hold as `factor(cond)`
+  or as a contrast column.
 
 * `spec_from_model()` reads the contrasts a model was fitted with, including
   those given by the `contrasts` argument or option. It read the coding of the

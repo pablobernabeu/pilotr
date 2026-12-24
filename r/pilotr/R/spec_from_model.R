@@ -83,16 +83,26 @@
 # column. `slopes` holds those of the random slopes, `design` those and the variables of the fixed
 # effects, and `grouping` those of the grouping factors, such as 'site' and 'subject' for
 # (1 | site/subject). A variable can be in several, as 'site' is when it has a fixed effect too.
+# `written` gives the variables of `design` as a formula writes them, with backticks where needed
+# and parentheses round a comparison such as (cond == "b").
 .formula_variables <- function(fit) {
-  vars <- function(side) {
+  compares <- lapply(c("==", "!=", "<", ">", "<=", ">=", "!", "&", "&&", "|", "||"), as.name)
+  write <- function(v) {
+    text <- deparse1(v, backtick = TRUE)
+    if (is.call(v) && list(v[[1L]]) %in% compares) paste0("(", text, ")") else text
+  }
+  vars <- function(side, text = deparse1) {
     tt <- stats::terms(stats::as.formula(call("~", side)), allowDotAsName = TRUE)
-    vapply(as.list(attr(tt, "variables"))[-1L], deparse1, character(1))
+    vapply(as.list(attr(tt, "variables"))[-1L], text, character(1))
   }
   random <- .random_terms(stats::formula(fit)[[3L]])
-  sides <- function(i) unlist(lapply(random, function(term) vars(term[[i]])))
+  sides <- function(i, ...) unlist(lapply(random, function(term) vars(term[[i]], ...)))
   slopes <- unique(sides(2L))
-  list(design = unique(c(vars(stats::formula(fit, fixed.only = TRUE)[[3L]]), slopes)),
-       slopes = slopes, grouping = unique(sides(3L)))
+  fixed <- stats::formula(fit, fixed.only = TRUE)[[3L]]
+  design <- unique(c(vars(fixed), slopes))
+  written <- unique(c(vars(fixed, write), sides(2L, write)))
+  list(design = design, written = stats::setNames(written, design), slopes = slopes,
+       grouping = unique(sides(3L)))
 }
 
 # Every way `cn` could be split at its underscores into two or more parts, finest split first.
@@ -268,10 +278,78 @@
   parts(tryCatch(str2lang(g), error = function(e) as.name(g)))
 }
 
-# The random slope of the variables `by` over the groups that the variables `id` form, as a formula
-# holds it, such as (1 + cond | subject).
-.slope_term <- function(by, id)
-  sprintf("(1 + %s | %s)", paste(.quoted(by), collapse = " * "), paste(.quoted(id), collapse = ":"))
+# How many separate effects the columns `cols` of the data frame `values` can hold, the intercept
+# included: the rank of their design matrix, for their sum or with all their interactions.
+.effects_held <- function(values, cols, crossed = FALSE) {
+  x <- unique(values[cols])
+  x[] <- lapply(x, function(v) if (is.numeric(v)) (v - mean(v)) / max(abs(v - mean(v))) else v)
+  names(x) <- paste0("v", seq_along(x))
+  qr(stats::model.matrix(stats::reformulate(paste(names(x), collapse = if (crossed) "*" else "+")),
+                         x))$rank
+}
+
+# The variables of the grouping factors that stand for variables of the design, each with the
+# names of the design's `columns` in the model frame and the random slope that holds as much
+# variation as the grouping variable, as a formula writes it (`slope`).
+#
+# A variable of the design stands for itself. The condition can also be `cond` in the grouping
+# factor and its contrast column `effect` or `factor(cond)` in the fixed effects, so a variable
+# stands for the design columns that hold one value for each of its values when their effects
+# tell all of these values apart. Two contrast columns do so for three conditions, and for the
+# four cells of a 2 x 2 design together with their interaction. A trend over five sessions does
+# not, and the sessions of each subject are then units like any other. The variable with the most
+# values in its grouping factor is what identifies the units, even when a covariate such as their
+# age has a value for each of them, and a variable with a random term of its own groups them.
+.design_parts <- function(gnames, mf, written) {
+  joined <- Filter(function(p) length(p) > 1L, lapply(gnames, .group_parts))
+  parts <- unique(unlist(joined))
+  own <- intersect(parts, names(written))
+  size <- function(p) length(unique(mf[[p]]))
+  identifiers <- unlist(lapply(joined, function(p) {
+    p <- setdiff(p, own)
+    if (all(p %in% names(mf))) p[which.max(vapply(p, size, integer(1)))]
+  }))
+  # scale() gives a matrix of one column.
+  single <- Filter(function(d) NCOL(mf[[d]]) == 1L && length(unique(as.vector(mf[[d]]))) > 1L,
+                   intersect(names(written), names(mf)))
+  values <- as.data.frame(lapply(stats::setNames(nm = single), function(d) as.vector(mf[[d]])),
+                          optional = TRUE)
+  slope <- function(p, columns) {
+    held <- character(0)
+    n <- 1L
+    for (d in columns) {
+      more <- .effects_held(values, c(held, d))
+      if (more > n) held <- c(held, d)
+      n <- max(n, more)
+      if (n == size(p)) return(list(columns = held, slope = paste(written[held], collapse = " + ")))
+    }
+    cells <- vapply(values[held], function(v) if (is.numeric(v)) 2 else length(unique(v)),
+                    numeric(1))
+    if (length(held) > 1L && prod(cells) <= 1000 &&
+          .effects_held(values, held, crossed = TRUE) == size(p))
+      list(columns = held, slope = paste(written[held], collapse = " * "))
+  }
+  out <- list()
+  for (p in own) {
+    found <- if (p %in% single) slope(p, p)
+    out[[p]] <- if (is.null(found)) list(columns = p, slope = paste0("factor(", written[[p]], ")"))
+                else found
+  }
+  for (p in setdiff(intersect(parts, names(mf)), c(own, gnames, identifiers)))
+    out[[p]] <- slope(p, Filter(function(d) .constant_within(values[[d]], mf[[p]]), single))
+  out
+}
+
+# The random slope of the design variables `by` over the groups that the variables `id` form, as a
+# formula holds it, such as (1 + cond | subject). `by` is a part of what .design_parts() returns.
+.slope_term <- function(by, id) {
+  slopes <- vapply(by, function(b) b[["slope"]], character(1))
+  if (length(by) > 1L) {
+    joint <- lengths(lapply(by, function(b) b[["columns"]])) > 1L
+    slopes[joint] <- paste0("(", slopes[joint], ")")
+  }
+  sprintf("(1 + %s | %s)", paste(slopes, collapse = " * "), paste(.quoted(id), collapse = ":"))
+}
 
 # The other grouping factors that `g` divides by its remaining variables, as 'subject:cond' divides
 # 'subject' by 'cond'.
@@ -296,15 +374,20 @@
 # one draw on all of its rows. An effect of each subject in each condition was recorded in that
 # way, which removed the variation of the condition effect between subjects and overstated power.
 # Where the term divides a grouping factor by variables of the design, a random slope of that
-# factor holds the same variation and more, so the message proposes it.
-.refuse_divided_units <- function(g, gnames, design, has_item) {
-  slope <- NULL
-  for (h in .divided_groups(g, gnames)) {
-    by <- setdiff(.group_parts(g), .group_parts(h))
-    if (all(by %in% design)) slope <- .slope_term(by, .group_parts(h))
+# factor holds the same variation and more, so the message proposes it. The factor is one of the
+# others, or the one that stands for the unit, as 'subject:site' does beside 'subject:cond'.
+.refuse_divided_units <- function(g, gnames, coded, unit_group, flist) {
+  slope_over <- function(h) {
+    parts <- .group_parts(h)
+    by <- setdiff(.group_parts(g), parts)
+    if (length(by) && any(parts %in% .group_parts(g)) && all(by %in% names(coded)) &&
+          .group_nested_in(flist[[g]], flist[[h]])) .slope_term(coded[by], parts)
   }
+  slope <- NULL
+  for (h in c(rev(.divided_groups(g, gnames)), unit_group))
+    if (is.null(slope)) slope <- slope_over(h)
   stop("spec_from_model() cannot carry the random effects of '", g, "', whose groups ",
-       if (has_item) "hold neither whole subjects nor whole items"
+       if ("item" %in% names(unit_group)) "hold neither whole subjects nor whole items"
        else "do not hold whole subjects",
        ", since a specification has no field for them. Refit the model ",
        if (is.null(slope)) "without this term."
@@ -318,50 +401,62 @@
 # variables, as 'subject:site' for (1 | site/subject), and it stands for the unit when no factor has
 # the name itself. Of several, the one with the fewest groups does, since the others divide it. A
 # factor that joins both units, such as 'subject:item', stands for neither by name. Without these
-# names, the largest factor is the subjects and the next one that crosses it the items. A factor
-# with the name of the items stays the items, however many levels it has, as long as another factor
-# crosses it. When none does, as in a by-item model, the items take the subjects' place.
+# names, the largest factor is the subjects and the next one that crosses it the items.
+#
+# A factor with the name of the items stays the items, however many levels it has, as long as
+# another one can be the subjects. That is a factor that crosses the items or, failing that, one
+# nested in them, as when each subject met one item, also in (1 | item/participant). The first of
+# them that leaves every other factor with whole subjects or whole items is taken, since a
+# specification can then hold the model. A factor that sorts the items into groups is not a
+# candidate. When there is none, as in a by-item model, the items take the subjects' place.
 .unit_groups <- function(by_size, flist) {
   holds <- function(unit) vapply(by_size, function(g) unit %in% .group_parts(g), logical(1))
   own <- list(subject = by_size[holds("subject") & !holds("item")],
               item = by_size[holds("item") & !holds("subject")])
   free <- setdiff(by_size, unlist(own))
   named <- function(unit) if (unit %in% by_size) unit else utils::tail(own[[unit]], 1L)
-  crossing <- function(g)
-    utils::head(Filter(function(h) .groups_crossed(flist[[g]], flist[[h]]), free), 1L)
+  sorts <- function(g, h) .group_nested_in(flist[[h]], flist[[g]])
   subj <- named("subject")
   itm <- named("item")
-  if (!length(subj)) {
-    subj <- if (length(itm)) crossing(itm) else free[[1L]]
-    if (!length(subj)) subj <- intersect(by_size, c(itm, free))[[1L]]
+  if (!length(subj) && length(itm)) {
+    others <- Filter(function(h) !sorts(h, itm), setdiff(by_size, itm))
+    nested <- vapply(others, function(h) sorts(itm, h), logical(1))
+    others <- c(others[!nested], others[nested])
+    fits <- function(h) all(vapply(setdiff(by_size, c(h, itm)),
+                                   function(g) sorts(g, h) || sorts(g, itm), logical(1)))
+    subj <- c(Filter(fits, others), others, itm)[[1L]]
     itm <- setdiff(itm, subj)
-  }
-  if (!length(itm) && !subj %in% own$item) itm <- crossing(subj)
+  } else if (!length(subj)) subj <- free[[1L]]
+  if (!length(itm) && !subj %in% own$item)
+    itm <- utils::head(Filter(function(h) .groups_crossed(flist[[subj]], flist[[h]]), free), 1L)
   c(subject = subj, item = itm)
 }
 
 # The warning for a unit that may have been read as several, one for each value of a design
-# variable, or NULL. `unit_group` names the grouping factors taken as the units.
+# variable, or NULL. `unit_group` names the grouping factors taken as the units, and `coded` comes
+# from .design_parts().
 #
 # (1 | subject:cond) without (1 | subject) beside it groups the rows as (1 | group:number) does when
 # the subjects of each group are numbered from 1, and the fit does not say which was meant. In the
 # first case, 24 subjects who each saw both conditions come back as 48 who saw one, which nothing
 # downstream would show.
-.split_unit_warning <- function(unit, unit_group, flist, mf, design) {
+.split_unit_warning <- function(unit, unit_group, flist, mf, coded) {
   g <- unit_group[[unit]]
   parts <- .group_parts(g)
-  id <- setdiff(parts, design)
-  by <- intersect(parts, design)
+  id <- setdiff(parts, names(coded))
+  by <- coded[intersect(parts, names(coded))]
   if (!length(id) || !length(by) || !all(parts %in% names(mf))) return(NULL)
   varying <- function(x, g) x[!vapply(mf[x], .constant_within, logical(1), g = g)]
   each <- interaction(mf[id], drop = TRUE)
-  by <- varying(by, each)
+  by <- by[names(by) %in% varying(names(by), each)]
   if (!length(by)) return(NULL)
+  columns <- unlist(lapply(by, function(b) b[["columns"]]), use.names = FALSE)
   # A variable that holds one value within each subject is placed between the subjects, also when it
   # splits the items.
-  between <- if (unit == "subject") by else varying(by, flist[[unit_group[["subject"]]]])
+  between <- if (unit == "subject") columns
+             else varying(columns, flist[[unit_group[["subject"]]]])
   units <- paste0(unit, "s")
-  listed <- .name_list(sprintf("'%s'", by))
+  listed <- .name_list(sprintf("'%s'", columns))
   paste0("spec_from_model() took the ", nlevels(flist[[g]]), " groups of '", g, "' as the ", units,
          if (length(between))
            paste0(", so ", .name_list(sprintf("'%s'", between)),
@@ -741,7 +836,11 @@
 #' of one of these names, a nested factor that holds the name takes its place, such as `item:set`
 #' for `(1 | set/item)`, and of several, the one with the fewest groups. Without these names, the
 #' grouping factor with the most levels becomes `subject`, and the largest remaining factor that is
-#' crossed with it becomes `item`. Every other grouping factor whose groups hold whole subjects or
+#' crossed with it becomes `item`. A model with a factor named `item` and none named `subject` keeps
+#' it as the items. Its subjects are then the largest factor crossed with the items or, if there is
+#' none, nested in them, as in `(1 | item/participant)`. A factor that leaves another one with
+#' neither whole subjects nor whole items is passed over where a different choice avoids that. Every
+#' other grouping factor whose groups hold whole subjects or
 #' whole items becomes an extra `random` entry with the `over` and `n` fields that pilotr's
 #' additional grouping factors take, `over` being decided by which unit the factor partitions. A
 #' nested term such as `(1 | site/subject)` therefore gives subjects and an extra entry `site` over
@@ -973,8 +1072,9 @@ spec_from_model <- function(fit, name = NULL, seed = 1, n_subject = NULL, n_item
   nlev <- vapply(gnames, function(g) nlevels(flist[[g]]), integer(1))
   by_size <- gnames[order(-nlev)]
   vars <- .formula_variables(fit)
+  coded <- .design_parts(gnames, mf, vars$written)
   units_only <- by_size[!vapply(by_size, .divides_only, logical(1), gnames = gnames,
-                                design = vars$design)]
+                                design = union(vars$design, names(coded)))]
   unit_group <- .unit_groups(units_only, flist)
   subj <- unit_group[["subject"]]
   itm <- if ("item" %in% names(unit_group)) unit_group[["item"]]
@@ -983,7 +1083,7 @@ spec_from_model <- function(fit, name = NULL, seed = 1, n_subject = NULL, n_item
   over <- vapply(extras, function(g) {
     if (.group_nested_in(flist[[subj]], flist[[g]])) "subject"
     else if (!is.null(itm) && .group_nested_in(flist[[itm]], flist[[g]])) "item"
-    else .refuse_divided_units(g, gnames, vars$design, has_item = !is.null(itm))
+    else .refuse_divided_units(g, gnames, coded, unit_group, flist)
   }, character(1))
   fit_groups <- c(subj, itm, extras)
   mapping <- stats::setNames(c("subject", if (!is.null(itm)) "item", extras), fit_groups)
@@ -994,7 +1094,7 @@ spec_from_model <- function(fit, name = NULL, seed = 1, n_subject = NULL, n_item
             paste(sprintf("'%s' onto '%s'", renamed, mapping[renamed]), collapse = ", "),
             ", because a specification names its units 'subject' and 'item'.")
   for (unit in names(unit_group)) {
-    split <- .split_unit_warning(unit, unit_group, flist, mf, vars$design)
+    split <- .split_unit_warning(unit, unit_group, flist, mf, coded)
     if (!is.null(split)) warning(split, call. = FALSE)
   }
 

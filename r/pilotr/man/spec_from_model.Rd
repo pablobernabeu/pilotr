@@ -191,7 +191,11 @@ Grouping factors named \code{subject} and \code{item} are used as they stand. Wh
 of one of these names, a nested factor that holds the name takes its place, such as \code{item:set}
 for \code{(1 | set/item)}, and of several, the one with the fewest groups. Without these names, the
 grouping factor with the most levels becomes \code{subject}, and the largest remaining factor that is
-crossed with it becomes \code{item}. Every other grouping factor whose groups hold whole subjects or
+crossed with it becomes \code{item}. A model with a factor named \code{item} and none named \code{subject} keeps
+it as the items. Its subjects are then the largest factor crossed with the items or, if there is
+none, nested in them, as in \code{(1 | item/participant)}. A factor that leaves another one with
+neither whole subjects nor whole items is passed over where a different choice avoids that. Every
+other grouping factor whose groups hold whole subjects or
 whole items becomes an extra \code{random} entry with the \code{over} and \code{n} fields that pilotr's
 additional grouping factors take, \code{over} being decided by which unit the factor partitions. A
 nested term such as \code{(1 | site/subject)} therefore gives subjects and an extra entry \code{site} over
