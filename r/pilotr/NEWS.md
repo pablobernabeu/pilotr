@@ -6,6 +6,10 @@
   estimated at 1 or -1, where lme4's rounding error could put the estimate just
   beyond 1 and the call then stopped with an invalid specification.
 
+* `spec_from_model()` refuses a fit with prior weights or an offset, saying how
+  to refit the model, where it ignored both, so that `sigma` or the intercept
+  of the specification was wrong and an offset could become a predictor.
+
 # pilotr 0.4.0
 
 ## Upgrading from the previous release (0.3.1)

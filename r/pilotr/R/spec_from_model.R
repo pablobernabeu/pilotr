@@ -52,6 +52,25 @@
        paste(sprintf("'%s'", class(fit)), collapse = ", "), ".", hint, call. = FALSE)
 }
 
+# Refuse a fit with prior weights or an offset, for which a specification has no field.
+#
+# lme4 gives an observation of weight w the residual variance sigma^2 / w, so the residual standard
+# deviation of a weighted fit is that of an observation of weight 1. Taken as it stands, it would
+# put the wrong noise into every simulated observation. An offset is a part of the response that
+# the fixed effects leave out, so the intercept taken from such a fit would be short by it. Weights
+# of 1 and an offset of 0 are what lme4 records for a fit with neither. weights() pads a fit made
+# with na.exclude with NA, which says nothing about its weights.
+.refuse_weights_and_offset <- function(fit) {
+  if (any(stats::weights(fit) != 1, na.rm = TRUE))
+    stop("spec_from_model() cannot carry the prior weights of this fit, since a specification has ",
+         "no field for them. Refit the model without weights, on the single observations if each ",
+         "row is a mean of several.", call. = FALSE)
+  if (any(lme4::getME(fit, "offset") != 0))
+    stop("spec_from_model() cannot carry the offset of this fit, since a specification has no ",
+         "field for one. Subtract the offset from the response and refit the model, which gives ",
+         "the same estimates.", call. = FALSE)
+}
+
 # Every way `cn` could be split at its underscores into two or more parts, finest split first.
 #
 # model_data() writes an interaction key "a:b" as a product column "a_b", so recovering the key
@@ -448,6 +467,10 @@
 #' when the family needs a parameter the fit cannot supply, as in
 #' `family = list(family = "shifted_lognormal", shift = 200)`.
 #'
+#' A fit with prior weights or an offset is refused, since a specification has no field for either.
+#' The residual standard deviation of a weighted fit belongs to an observation of weight 1. Refit
+#' the model without the weights, and subtract an offset from the response before fitting.
+#'
 #' Whether a numeric column of the model frame was a contrast-coded factor or a continuous
 #' covariate is not recorded anywhere in a fitted model, so it is inferred here. A column that is
 #' a factor, a character vector or a logical vector is treated as categorical and its own
@@ -662,6 +685,7 @@ spec_from_model <- function(fit, name = NULL, seed = 1, n_subject = NULL, n_item
   if (!requireNamespace("lme4", quietly = TRUE))
     stop("spec_from_model() requires the 'lme4' package; please install it.", call. = FALSE)
   .refuse_unless_lmer(fit)
+  .refuse_weights_and_offset(fit)
   if (!is.null(name) && !.is_scalar_string(name))
     stop("`name` must be a single string, or NULL", call. = FALSE)
   if (!.is_whole(seed)) stop("`seed` must be a single whole number", call. = FALSE)
@@ -734,7 +758,9 @@ spec_from_model <- function(fit, name = NULL, seed = 1, n_subject = NULL, n_item
   }
 
   # ---- design columns, and the product columns among them ----
-  drop <- unique(c(yname, all.vars(lhs), gnames))
+  # An offset of zero, the only one not refused above, has a column in the model frame too.
+  offsets <- names(mf)[attr(attr(mf, "terms"), "offset")]
+  drop <- unique(c(yname, all.vars(lhs), gnames, offsets))
   cols <- setdiff(names(mf), drop)
   cols <- cols[!grepl("^[(]", cols)]   # (weights) and (offset) are not design columns
   products <- list()

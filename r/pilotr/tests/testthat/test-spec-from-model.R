@@ -672,6 +672,42 @@ test_that("a correlation estimated a rounding error beyond one is read as one", 
   expect_identical(nrow(simulate_design(rec)), nrow(d))
 })
 
+test_that("spec_from_model refuses the prior weights and the offset of a fit", {
+  skip_if_not_installed("lme4")
+  set.seed(1)
+  d <- expand.grid(item = 1:8, subject = 1:10, cond = factor(c("a", "b")))
+  d$rt <- 600 + 30 * (d$cond == "b") + rnorm(10, 0, 50)[d$subject] + rnorm(8, 0, 20)[d$item] +
+    rnorm(160, 0, 100)
+  d$count <- 20
+  d$base <- 500
+  d$none <- 0
+  # Weights of 20 multiply sigma by sqrt(20), which the specification then gave to every simulated
+  # observation, and an offset left the simulated responses short by its value.
+  weighted <- lme4::lmer(rt ~ cond + (1 | subject) + (1 | item), data = d, weights = count)
+  expect_error(spec_from_model(weighted), paste0(
+    "spec_from_model() cannot carry the prior weights of this fit, since a specification has no ",
+    "field for them. Refit the model without weights, on the single observations if each row is ",
+    "a mean of several."), fixed = TRUE)
+  as_term <- lme4::lmer(rt ~ cond + offset(base) + (1 | subject) + (1 | item), data = d)
+  as_argument <- lme4::lmer(rt ~ cond + (1 | subject) + (1 | item), data = d, offset = base)
+  for (fit in list(as_term, as_argument))
+    expect_error(spec_from_model(fit), paste0(
+      "spec_from_model() cannot carry the offset of this fit, since a specification has no field ",
+      "for one. Subtract the offset from the response and refit the model, which gives the same ",
+      "estimates."), fixed = TRUE)
+  # As the message says, subtracting the offset leaves the estimates as they were.
+  d$less <- d$rt - d$base
+  shifted <- lme4::lmer(less ~ cond + (1 | subject) + (1 | item), data = d)
+  expect_equal(lme4::fixef(shifted), lme4::fixef(as_term), tolerance = 1e-6)
+  # Weights of 1 and an offset of 0 change nothing, and neither becomes a predictor.
+  plain <- lme4::lmer(rt ~ cond + (1 | subject) + (1 | item), data = d)
+  same <- lme4::lmer(rt ~ cond + offset(none) + (1 | subject) + (1 | item), data = d,
+                     weights = count / 20)
+  rec <- suppressMessages(spec_from_model(same))
+  expect_null(rec$predictors)
+  expect_equal(rec, suppressMessages(spec_from_model(plain)), tolerance = 1e-6)
+})
+
 test_that("spec_from_model refuses what it cannot read, saying what to do instead", {
   skip_if_not_installed("lme4")
   # No random effects: the part of a specification hardest to guess is missing.

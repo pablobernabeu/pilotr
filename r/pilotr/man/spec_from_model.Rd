@@ -137,6 +137,10 @@ predictor is on that scale as well. Ask for one of those with \code{family}, in 
 when the family needs a parameter the fit cannot supply, as in
 \code{family = list(family = "shifted_lognormal", shift = 200)}.
 
+A fit with prior weights or an offset is refused, since a specification has no field for either.
+The residual standard deviation of a weighted fit belongs to an observation of weight 1. Refit
+the model without the weights, and subtract an offset from the response before fitting.
+
 Whether a numeric column of the model frame was a contrast-coded factor or a continuous
 covariate is not recorded anywhere in a fitted model, so it is inferred here. A column that is
 a factor, a character vector or a logical vector is treated as categorical and its own
