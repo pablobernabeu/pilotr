@@ -219,9 +219,10 @@ trials, which keeps the median subject's number of observations. Where a conditi
 than another in the pilot, power therefore comes out too high for a study that keeps it rare.
 Repeated trials are not carried when the model has items, since no field of a specification
 holds several observations of an item in one cell, or when it uses the name \code{item} for another
-term. A warning then says so, because the power computed from one observation per cell is too
-low. Averaging the observations of each cell before the model is fitted plans the pilot's
-design, since the residual standard deviation is then that of the mean.
+term. The power computed from one observation per cell is then too low, and a warning says so,
+unless the pilot has no more observations than the specification simulates with the pilot's
+numbers of subjects and items. Averaging the observations of each cell before the model is
+fitted plans the pilot's design, since the residual standard deviation is then that of the mean.
 
 A factor that varies within both units is crossed with every subject-item pair unless it sets
 \code{counterbalance}, a field of specification version 0.4. A pilot run in counterbalanced lists,

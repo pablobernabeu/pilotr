@@ -759,9 +759,10 @@
 #' than another in the pilot, power therefore comes out too high for a study that keeps it rare.
 #' Repeated trials are not carried when the model has items, since no field of a specification
 #' holds several observations of an item in one cell, or when it uses the name `item` for another
-#' term. A warning then says so, because the power computed from one observation per cell is too
-#' low. Averaging the observations of each cell before the model is fitted plans the pilot's
-#' design, since the residual standard deviation is then that of the mean.
+#' term. The power computed from one observation per cell is then too low, and a warning says so,
+#' unless the pilot has no more observations than the specification simulates with the pilot's
+#' numbers of subjects and items. Averaging the observations of each cell before the model is
+#' fitted plans the pilot's design, since the residual standard deviation is then that of the mean.
 #'
 #' A factor that varies within both units is crossed with every subject-item pair unless it sets
 #' `counterbalance`, a field of specification version 0.4. A pilot run in counterbalanced lists,
@@ -988,10 +989,13 @@ spec_from_model <- function(fit, name = NULL, seed = 1, n_subject = NULL, n_item
   }
 
   # ---- units ----
+  # `items_seen` is the number of items that each subject of the pilot met, or 1 without items.
   units <- list(subject = list(
     n = as.integer(if (is.null(n_subject)) nlev[[subj]] else n_subject)))
+  items_seen <- 1L
   if (!is.null(itm)) {
     units$item <- list(n = as.integer(if (is.null(n_item)) nlev[[itm]] else n_item))
+    items_seen <- nlev[[itm]]
     # Partial crossing, where each subject saw a subset of the items, changes the number of rows
     # and the precision that follows from it, so it is worth carrying over rather than quietly
     # returning a fully crossed design. The count is clamped to the item total in case the caller
@@ -999,7 +1003,8 @@ spec_from_model <- function(fit, name = NULL, seed = 1, n_subject = NULL, n_item
     seen <- vapply(split(as.integer(flist[[itm]]), flist[[subj]]),
                    function(x) length(unique(x)), integer(1))
     if (length(seen) && max(seen) < nlev[[itm]]) {
-      per <- max(1L, min(as.integer(stats::median(seen)), units$item$n))
+      items_seen <- max(1L, as.integer(stats::median(seen)))
+      per <- min(items_seen, units$item$n)
       units$item$per_subject <- per
       message("spec_from_model() found each subject seeing about ", per, " of the ", nlev[[itm]],
               " items, so the item unit carries per_subject = ", per, ".")
@@ -1118,6 +1123,21 @@ spec_from_model <- function(fit, name = NULL, seed = 1, n_subject = NULL, n_item
              unlist(lapply(factors, function(f) names(f[["contrasts"]]))),
              vapply(predictors, function(p) p[["name"]], character(1)))
 
+  # ---- counterbalanced factors ----
+  # Specification version 0.4 writes the pilot's design with `counterbalance` on each factor the
+  # pilot rotated, so that the specification shows each subject each item once, as the pilot did.
+  # The field needs every subject to see every item, so a pilot whose subjects each saw some of the
+  # items, which keeps per_subject, stays crossed, as does every pilot when the caller asks for a
+  # specification that the releases reading 0.3 accept. The field also gives the data a column
+  # `list`, which no other column may share. A pilot whose model has a term of that name, as when
+  # the list is fitted beside the condition, stays crossed too, since validation would refuse it.
+  partial <- !is.null(units[["item"]][["per_subject"]])
+  list_taken <- "list" %in% taken
+  set_field <- length(rotated) > 0L && counterbalance && !partial && !list_taken
+  if (set_field)
+    for (k in seq_along(factors))
+      if (factors[[k]][["name"]] %in% rotated_factor) factors[[k]][["counterbalance"]] <- TRUE
+
   # ---- repeated trials ----
   # The specification simulates one row per subject, item and combination of the within factors'
   # levels. A model without random items often comes from a pilot with many trials per cell, whose
@@ -1125,9 +1145,14 @@ spec_from_model <- function(fit, name = NULL, seed = 1, n_subject = NULL, n_item
   # pilot's precision. An item unit without random effects is a count of trials, and it carries
   # them, unless the model gives the name 'item' to something else. Their number keeps the
   # observations of the median subject, over the cells that the specification crosses.
+  #
+  # Trials that are not carried draw a warning when the pilot has more observations than the
+  # specification simulates with the pilot's numbers of units. A pilot with excluded trials can have
+  # fewer, although a row or two were entered twice, and power is then not too low.
   cells <- .row_cells(c(list(flist[[subj]]), if (!is.null(itm)) list(flist[[itm]]),
                         lapply(names(within), function(cn) mf[[cn]])))
   counts <- as.vector(table(cells))
+  simulated <- nlev[[subj]] * items_seen * prod(within) / (if (set_field) prod(rotated) else 1)
   if (any(counts > 1L)) {
     per_subject <- stats::median(table(flist[[subj]]))
     trials <- as.integer(floor(per_subject / prod(within) + 0.5))
@@ -1139,7 +1164,7 @@ spec_from_model <- function(fit, name = NULL, seed = 1, n_subject = NULL, n_item
         f
       })
       message(.trials_message(per_subject, trials, prod(within), counts))
-    } else {
+    } else if (length(cells) > simulated) {
       varying <- !all(vapply(preds, function(cn) .constant_within(mf[[cn]], cells), logical(1)))
       warning(.trials_warning(counts, items = !is.null(itm), taken = named_item, varying = varying),
               call. = FALSE)
@@ -1216,21 +1241,6 @@ spec_from_model <- function(fit, name = NULL, seed = 1, n_subject = NULL, n_item
     }
     random[[sg]] <- entry
   }
-
-  # ---- counterbalanced factors ----
-  # Specification version 0.4 writes the pilot's design with `counterbalance` on each factor the
-  # pilot rotated, so that the specification shows each subject each item once, as the pilot did.
-  # The field needs every subject to see every item, so a pilot whose subjects each saw some of the
-  # items, which keeps per_subject, stays crossed, as does every pilot when the caller asks for a
-  # specification that the releases reading 0.3 accept. The field also gives the data a column
-  # `list`, which no other column may share. A pilot whose model has a term of that name, as when
-  # the list is fitted beside the condition, stays crossed too, since validation would refuse it.
-  partial <- !is.null(units[["item"]][["per_subject"]])
-  list_taken <- "list" %in% taken
-  set_field <- length(rotated) > 0L && counterbalance && !partial && !list_taken
-  if (set_field)
-    for (k in seq_along(factors))
-      if (factors[[k]][["name"]] %in% rotated_factor) factors[[k]][["counterbalance"]] <- TRUE
 
   # ---- assemble ----
   spec <- list(name = if (is.null(name)) "from_model" else name,

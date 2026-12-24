@@ -39,8 +39,9 @@
   random effects of items, as an item unit that counts the trials in each cell.
   It dropped them without a word, so a pilot of 20 trials per subject and
   condition came back with one and power was far too low. Where a specification
-  cannot hold the trials, as when the model has items, a warning says that they
-  are not carried and how to plan them.
+  cannot hold the trials, as when the model has items, and so has fewer
+  observations than the pilot, a warning says that they are not carried and how
+  to plan them.
 
 * `model_formula()` writes a column whose name is not a syntactic R name, such as
   `I(x^2)`, `log-freq` or `cond2-1`, in backticks, and `power_mixed()` and

@@ -1073,6 +1073,15 @@ test_that("spec_from_model warns about the repeated trials it cannot carry", {
   expect_identical(nrow(simulate_design(rec)), nrow(means))
   se <- function(fit) sqrt(stats::vcov(fit)["condb", "condb"])
   expect_equal(se(fit(f, means)), se(fit(f)), tolerance = 0.15)
+  # A pilot with excluded rows has fewer observations than the specification simulates, so a row or
+  # two entered twice take nothing from its power.
+  some <- means[sort(sample(160, 120)), ]
+  some <- rbind(some, some[1:2, ])
+  expect_no_warning(rec <- suppressMessages(spec_from_model(fit(f, some))))
+  expect_identical(nrow(simulate_design(rec)), 160L)
+  # Every cell of half the subjects' items, each four times, is more than it simulates.
+  expect_warning(suppressMessages(spec_from_model(fit(f, d[(d$item + d$subject) %% 2 == 0, ]))),
+                 "(320 observations in 80 cells)", fixed = TRUE)
   # Averaging would lose a predictor that changes within a cell, but not one with a value per cell.
   f <- y ~ cond + x + (1 | subject) + (1 | item)
   d$x <- rnorm(640)
