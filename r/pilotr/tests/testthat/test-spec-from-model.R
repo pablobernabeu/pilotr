@@ -835,6 +835,49 @@ test_that("the variables of a nested grouping factor are read however lme4 write
     "in place of this term, (1 + cond | `subject id`)."), fixed = TRUE)
 })
 
+test_that("spec_from_model warns when each unit it takes is split by a design variable", {
+  skip_if_not_installed("lme4")
+  set.seed(4)
+  d <- expand.grid(item = 1:10, cond = factor(c("a", "b")), subject = 1:12)
+  d$rt <- 600 + 30 * (d$cond == "b") + rnorm(12, 0, 50)[d$subject] + rnorm(10, 0, 40)[d$item] +
+    rnorm(240, 0, 80)
+  fit <- function(..., data = d) suppressMessages(
+    lme4::lmer(stats::reformulate(c("cond", ...), "rt"), data = data))
+  # Without (1 | subject) beside it, the term gives the subjects, so that 12 of them came back as 24
+  # and their condition as one between subjects, without a word.
+  said <- function(n, group, unit, id, k) paste0(
+    "spec_from_model() took the ", n, " groups of '", group, "' as the ", unit, "s, so 'cond' ",
+    "varies between ", unit, "s in the returned specification. The same values of '", id,
+    "' occur with several values of 'cond'. If they are the same ", unit, "s, the pilot had ", k,
+    " ", unit, "s, and 'cond' varied within them. The model then needs the random slope (1 + cond | ",
+    id, ") in place of this term. If the numbering starts again with each value of 'cond', the ",
+    "reading is right, and ", unit, "s numbered without repeats avoid this warning.")
+  w <- capture_warnings(rec <- suppressMessages(
+    spec_from_model(fit("(1 | subject:cond)", "(1 | item)"))))
+  expect_identical(w, said(24, "subject:cond", "subject", "subject", 12))
+  expect_identical(rec$units$subject$n, 24L)
+  expect_identical(rec$factors[[1]]$between, "subject")
+  w <- capture_warnings(rec <- suppressMessages(
+    spec_from_model(fit("(1 | subject)", "(1 | cond:item)"))))
+  expect_identical(w, said(20, "cond:item", "item", "item", 10))
+  expect_identical(rec$factors[[1]]$between, "item")
+  # The number that restarts in each group reads right, and so does one without repeats, which draws
+  # no warning.
+  between <- d[(d$subject <= 6) == (d$cond == "a"), ]
+  between$sid <- (between$subject - 1) %% 6 + 1
+  w <- capture_warnings(rec <- suppressMessages(
+    spec_from_model(fit("(1 | cond:sid)", "(1 | item)", data = between))))
+  expect_identical(w, said(12, "cond:sid", "subject", "sid", 6))
+  expect_identical(rec$units$subject$n, 12L)
+  expect_no_warning(rec <- suppressMessages(
+    spec_from_model(fit("(1 | cond:subject)", "(1 | item)", data = between))))
+  expect_identical(rec$units$subject$n, 12L)
+  # A condition between subjects leaves the placement out of the warning on the items.
+  w <- capture_warnings(suppressMessages(
+    spec_from_model(fit("(1 | subject)", "(1 | item:cond)", data = between))))
+  expect_match(w, "took the 20 groups of 'item:cond' as the items. The same values", fixed = TRUE)
+})
+
 test_that("spec_from_model refuses a grouping factor that divides both units", {
   skip_if_not_installed("lme4")
   set.seed(4)

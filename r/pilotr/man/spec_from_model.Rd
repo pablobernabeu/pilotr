@@ -202,7 +202,11 @@ so that the recovered design keeps the partial crossing of the original.
 A term whose groups hold neither whole subjects nor whole items has no counterpart in a
 specification and is refused. Beside \code{(1 | subject)}, that is the case of \code{(1 | subject:item)},
 and of \code{(1 | subject:cond)} for a condition that varies within subjects. A random slope,
-\code{(1 + cond | subject)}, holds the variation of the latter, and the message proposes it.
+\code{(1 + cond | subject)}, holds the variation of the latter, and the message proposes it. Without
+\code{(1 | subject)}, the groups of \code{(1 | subject:cond)} become the subjects and the condition varies
+between them, which is right when the numbering of the subjects starts again in each condition.
+A warning reports the reading when the same subject numbers occur in several conditions, since
+the fit does not show whether they stand for the same subjects. The same applies to items.
 
 A specification simulates one observation for each combination of subject, item and level of the
 within factors. A pilot whose model has no random effects of items, such as

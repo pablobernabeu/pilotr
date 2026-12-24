@@ -340,6 +340,41 @@
   c(subject = subj, item = itm)
 }
 
+# The warning for a unit that may have been read as several, one for each value of a design
+# variable, or NULL. `unit_group` names the grouping factors taken as the units.
+#
+# (1 | subject:cond) without (1 | subject) beside it groups the rows as (1 | group:number) does when
+# the subjects of each group are numbered from 1, and the fit does not say which was meant. In the
+# first case, 24 subjects who each saw both conditions come back as 48 who saw one, which nothing
+# downstream would show.
+.split_unit_warning <- function(unit, unit_group, flist, mf, design) {
+  g <- unit_group[[unit]]
+  parts <- .group_parts(g)
+  id <- setdiff(parts, design)
+  by <- intersect(parts, design)
+  if (!length(id) || !length(by) || !all(parts %in% names(mf))) return(NULL)
+  varying <- function(x, g) x[!vapply(mf[x], .constant_within, logical(1), g = g)]
+  each <- interaction(mf[id], drop = TRUE)
+  by <- varying(by, each)
+  if (!length(by)) return(NULL)
+  # A variable that holds one value within each subject is placed between the subjects, also when it
+  # splits the items.
+  between <- if (unit == "subject") by else varying(by, flist[[unit_group[["subject"]]]])
+  units <- paste0(unit, "s")
+  listed <- .name_list(sprintf("'%s'", by))
+  paste0("spec_from_model() took the ", nlevels(flist[[g]]), " groups of '", g, "' as the ", units,
+         if (length(between))
+           paste0(", so ", .name_list(sprintf("'%s'", between)),
+                  if (length(between) == 1L) " varies" else " vary", " between ", units,
+                  " in the returned specification"),
+         ". The same values of '", paste(id, collapse = ":"), "' occur with several values of ",
+         listed, ". If they are the same ", units, ", the pilot had ", nlevels(each), " ", units,
+         ", and ", listed, " varied within them. The model then needs the random slope ",
+         .slope_term(by, id), " in place of this term. If the numbering starts again with each ",
+         "value of ", listed, ", the reading is right, and ", units, " numbered without repeats ",
+         "avoid this warning.")
+}
+
 # A name not already taken by a model-frame column, a grouping factor or an earlier factor.
 .unique_name <- function(nm, used) {
   while (nm %in% used) nm <- paste0(nm, "_")
@@ -707,7 +742,11 @@
 #' A term whose groups hold neither whole subjects nor whole items has no counterpart in a
 #' specification and is refused. Beside `(1 | subject)`, that is the case of `(1 | subject:item)`,
 #' and of `(1 | subject:cond)` for a condition that varies within subjects. A random slope,
-#' `(1 + cond | subject)`, holds the variation of the latter, and the message proposes it.
+#' `(1 + cond | subject)`, holds the variation of the latter, and the message proposes it. Without
+#' `(1 | subject)`, the groups of `(1 | subject:cond)` become the subjects and the condition varies
+#' between them, which is right when the numbering of the subjects starts again in each condition.
+#' A warning reports the reading when the same subject numbers occur in several conditions, since
+#' the fit does not show whether they stand for the same subjects. The same applies to items.
 #'
 #' A specification simulates one observation for each combination of subject, item and level of the
 #' within factors. A pilot whose model has no random effects of items, such as
@@ -943,6 +982,10 @@ spec_from_model <- function(fit, name = NULL, seed = 1, n_subject = NULL, n_item
             if (length(renamed) > 1L) "s " else " ",
             paste(sprintf("'%s' onto '%s'", renamed, mapping[renamed]), collapse = ", "),
             ", because a specification names its units 'subject' and 'item'.")
+  for (unit in names(unit_group)) {
+    split <- .split_unit_warning(unit, unit_group, flist, mf, vars$design)
+    if (!is.null(split)) warning(split, call. = FALSE)
+  }
 
   # ---- units ----
   units <- list(subject = list(

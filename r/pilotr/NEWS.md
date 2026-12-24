@@ -24,7 +24,9 @@
   for the units themselves, such as `(1 | subject:cond)` or `(1 | subject:item)`
   beside `(1 | subject)`, and proposes a random slope where one holds the same
   variation. It recorded the term as groups of whole subjects, or took its
-  groups for the subjects, so that power could be far too high.
+  groups for the subjects, so that power could be far too high. Where
+  `(1 | subject:cond)` is the only term for the subjects, a warning says that
+  its groups are taken as the subjects and `cond` as varying between them.
 
 * `spec_from_model()` reads the contrasts a model was fitted with, including
   those given by the `contrasts` argument or option. It read the coding of the
