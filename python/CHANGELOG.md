@@ -28,9 +28,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `solve_curve` and `target_n` drop a record that has no rate, as they drop one
   whose rate is null. R's `jsonlite` leaves a missing rate out of its record, and
   such a curve stopped them with 'no decision-rate column' or a `KeyError`.
-- `model_data` matches labels such as '1' and '2' or 'TRUE' and 'FALSE' in a data
-  frame that `pandas.read_csv` read as numbers or booleans. Their contrast
-  columns were `nan` in every row, without a warning.
+- `model_data` matches labels such as '1' and '2', '01' and '02' or 'true' and
+  'false' in a data frame that `pandas.read_csv` read as numbers or booleans, by
+  the R package's rule. Their contrast columns were `nan` in every row, without a
+  warning. A column without a single level of its factor now draws one.
 
 ## [0.4.0] - 2026-11-22
 

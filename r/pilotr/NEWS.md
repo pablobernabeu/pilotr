@@ -50,6 +50,11 @@
   at the alpha level, and other such names stopped the call or left every result
   `NA`.
 
+* `model_data()` matches labels such as 'T' and 'F', '1.0' and '2.0' or '01' and
+  '02' in a data frame that `read.csv()` read as booleans or numbers, by the same
+  rule as the Python package. Their contrast columns were `NA` in every row,
+  without a warning. A column without a single level of its factor now draws one.
+
 * `brms_bridge()` and `generate_design_analysis()` refuse a specification in
   which a column of the model, a grouping factor or the response has a name that
   is not a syntactic R name, and list the names to change. brms cannot carry

@@ -7,7 +7,7 @@ below are the R twin's, as `deparse(model_formula(spec, structure))` writes them
 examples, and tools/parity/formula_cross.py checks every example and parity case against R
 itself, the modelling columns included.
 """
-import math, os, sys
+import math, os, sys, warnings
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import pytest
@@ -194,27 +194,34 @@ def test_a_contrast_named_after_its_own_factor_leaves_no_later_column_empty(pd):
     assert d["cond2"].tolist() == [[1.0, -2.0, 1.0][position[v]] for v in labels]
 
 
-@pytest.mark.parametrize("levels", [
-    ["1", "2"], ["0.5", "1"], ["10", "2.5"], ["TRUE", "FALSE"], ["True", "False"],
-    ["100000", "0.1"], ["-1", "1e-05"]])
-def test_model_data_matches_labels_that_a_csv_file_gave_back_as_numbers(pd, levels, tmp_path):
-    # pandas reads a column of labels such as '1' and '2' as numbers, and 'TRUE' and 'FALSE' as
-    # booleans. None matched its level, and every contrast column was nan without a warning. R's
-    # match() compares them as text.
-    from pilotr import model_data
-    spec = {
+def _labelled(levels):
+    return {
         "spec_version": "0.3", "name": "labels", "seed": 4, "units": {"subject": {"n": 3}},
         "factors": [{"name": "f", "levels": levels, "contrasts": {"u": [-0.5, 0.5]},
                      "vary_within": ["subject"]}],
         "fixed": {"intercept": 0, "coefficients": {"u": 1}}, "random": {},
         "response": {"family": "gaussian", "name": "y", "sigma": 1},
     }
+
+
+@pytest.mark.parametrize("levels", [
+    ["1", "2"], ["0.5", "1"], ["10", "2.5"], ["TRUE", "FALSE"], ["True", "False"],
+    ["true", "false"], ["100000", "0.1"], ["-1", "1e-05"], ["1.0", "2.0"], ["01", "02"],
+    ["1.50", "2.50"], ["+1", "-1"], ["1e3", "1E4"], [".5", "1."], [" 1", " 2"], ["inf", "0"],
+    ["0.3333333333333333", "0.6666666666666666"], ["1234567890123456", "1234567890123457"]])
+def test_model_data_matches_labels_that_a_csv_file_gave_back_as_numbers(pd, levels, tmp_path):
+    # pandas reads a column of labels such as '1' and '2' as numbers, and 'TRUE' and 'FALSE' as
+    # booleans, and R's read.csv() also reads 'T' and 'F'. None matched its level, and every
+    # contrast column was nan without a warning. The R twin's test-core.R holds the same labels.
+    from pilotr import model_data
+    spec = _labelled(levels)
     path = str(tmp_path / "sim.csv")
-    data = simulate(spec)
-    data.to_csv(path)
+    simulate(spec).to_csv(path)
     d = pd.read_csv(path)
     assert not isinstance(d["f"][0], str)
-    assert model_data(spec, d)["u"].tolist() == [-0.5, 0.5] * 3
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", UserWarning)
+        assert model_data(spec, d)["u"].tolist() == [-0.5, 0.5] * 3
     # A missing label turns whole numbers into floats, and stays missing.
     d["f"] = d["f"].astype(object).where(d.index != 1)
     if levels == ["1", "2"]:
@@ -222,9 +229,44 @@ def test_model_data_matches_labels_that_a_csv_file_gave_back_as_numbers(pd, leve
     u = model_data(spec, d)["u"].tolist()
     assert math.isnan(u[1])
     assert u[:1] + u[2:] == [-0.5, -0.5, 0.5, -0.5, 0.5]
-    # A number that is no level is not taken for one.
-    d["f"] = 7
-    assert all(math.isnan(v) for v in model_data(spec, d)["u"])
+
+
+@pytest.mark.parametrize("levels", [
+    ["TRUE", "FALSE"], ["True", "False"], ["true", "false"], ["T", "F"], ["tRUE", "fALSE"]])
+def test_model_data_matches_a_boolean_in_every_spelling_that_r_or_pandas_reads(pd, levels):
+    from pilotr import model_data
+    spec = _labelled(levels)
+    d = pd.DataFrame(simulate(spec).rows)
+    d["f"] = [True, False] * 3
+    assert model_data(spec, d)["u"].tolist() == [-0.5, 0.5] * 3
+
+
+def test_model_data_warns_when_no_value_of_a_column_is_a_level(pd):
+    from pilotr import model_data
+    # Where two levels are the same number, the one with the number's own text takes it.
+    spec = _labelled(["1.0", "1"])
+    d = pd.DataFrame(simulate(spec).rows)
+    d["f"] = 1.0
+    assert model_data(spec, d)["u"].tolist() == [0.5] * 6
+    spec = _labelled(["a", "b"])
+    d = pd.DataFrame(simulate(spec).rows)
+    for value in (7, True, "A", None, math.nan):
+        d["f"] = [value] * 6
+        with pytest.warns(UserWarning) as caught:
+            u = model_data(spec, d)["u"]
+        assert [str(w.message) for w in caught] == [
+            "model_data(): no value of the column 'f' is a level of that factor ('a' and 'b'), so "
+            "its contrast columns are missing in every row. If the data come from a file, read the "
+            "column as text."]
+        assert os.path.basename(caught[0].filename) == os.path.basename(__file__)
+        assert all(math.isnan(v) for v in u)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", UserWarning)
+        d["f"] = ["a", "b", "c"] * 2
+        u = model_data(spec, d)["u"].tolist()
+        model_data(spec, d[:0])
+    assert u[:2] == u[3:5] == [-0.5, 0.5]
+    assert math.isnan(u[2]) and math.isnan(u[5])
 
 
 def test_model_data_takes_a_data_frame_and_leaves_it_as_it_was(pd):

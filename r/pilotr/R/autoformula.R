@@ -36,6 +36,37 @@
   }, character(1), USE.NAMES = FALSE)
 }
 
+# A label that R and pandas both read as a number, in the C locale's notation.
+.number_label <- "^[ \t]*[+-]?(([0-9]+[.]?[0-9]*|[.][0-9]+)(e[+-]?[0-9]+)?|inf(inity)?)[ \t]*$"
+
+# The index of each label in `x` among a factor's levels, NA for one that is missing or unknown.
+#
+# The levels are text, but labels can come back from a CSV file as numbers or booleans. They are
+# then matched by one rule in both twins. The label's own text comes first, as match() compares it,
+# with up to 15 significant digits or as TRUE and FALSE. Next, a boolean matches a level in any of
+# the spellings that R or pandas reads as one, which are T, F and true and false in any case. A
+# number matches a level that is the same number, such as "01" for 1, and pandas can read one a
+# rounding error off, so two numbers alike to 15 digits match too. Mirrors _level_index() in
+# autoformula.py.
+.level_index <- function(x, levels) {
+  at <- match(x, levels)
+  levels <- as.character(levels)
+  if (is.logical(x)) {
+    for (word in c("TRUE", "FALSE")) {
+      spelt <- which(toupper(levels) == word | levels == substr(word, 1L, 1L))
+      at[is.na(at) & x %in% as.logical(word)] <- spelt[1L]
+    }
+  } else if (is.numeric(x)) {
+    known <- grep(.number_label, levels, ignore.case = TRUE)
+    value <- as.numeric(levels[known])
+    left <- which(is.na(at) & !is.na(x))
+    at[left] <- known[match(x[left], value)]
+    left <- which(is.na(at) & !is.na(x))
+    at[left] <- known[match(sprintf("%.15g", x[left]), sprintf("%.15g", value))]
+  }
+  at
+}
+
 #' Build the modelling data frame from a simulated data set and its specification
 #'
 #' Add the analysis response column `.y` (`log(y)` for `lognormal`, `log(y - shift)` for
@@ -45,7 +76,10 @@
 #'
 #' @param spec A design specification (path or list). A path is read with [load_spec()], which
 #'   validates it.
-#' @param d A simulated data set, as returned by [simulate_design()].
+#' @param d A simulated data set, as returned by [simulate_design()], or read back from a file.
+#'   Labels that `read.csv()` turned into numbers or booleans, such as `1` for `"1"` or `"01"`,
+#'   are matched to their levels. A column without a single level of its factor draws a warning,
+#'   since the contrast columns are then `NA` in every row.
 #' @return The data frame `d` augmented with the `.y` response column and the contrast and
 #'   interaction columns required by the auto-derived model.
 #' @examples
@@ -66,7 +100,15 @@ model_data <- function(spec, d) {
   # Contrast columns from labels. Every factor's level index is taken before any column is
   # written, because a contrast column may carry its own factor's name, and writing it replaced
   # the labels that the factor's later columns are matched against, which left them NA.
-  idx <- lapply(spec[["factors"]], function(f) match(d[[f[["name"]]]], f[["levels"]]))
+  idx <- lapply(spec[["factors"]], function(f) {
+    at <- .level_index(d[[f[["name"]]]], f[["levels"]])
+    if (length(at) && all(is.na(at)))
+      warning("model_data(): no value of the column '", f[["name"]], "' is a level of that factor (",
+              .name_list(sprintf("'%s'", f[["levels"]])), "), so its contrast columns are missing ",
+              "in every row. If the data come from a file, read the column as text.",
+              call. = FALSE)
+    at
+  })
   for (i in seq_along(spec[["factors"]])) {
     f <- spec[["factors"]][[i]]
     for (col in names(f[["contrasts"]])) d[[col]] <- f[["contrasts"]][[col]][idx[[i]]]

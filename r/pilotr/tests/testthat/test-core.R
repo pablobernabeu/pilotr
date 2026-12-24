@@ -344,6 +344,64 @@ test_that("model_data() analyses both lognormal families on the log scale", {
   expect_equal(model_data(shifted, simulate_design(shifted))$.y, y, tolerance = 1e-9)
 })
 
+test_that("model_data() matches labels that a CSV file gave back as numbers or booleans", {
+  # read.csv() reads labels such as 'T' and 'F' as booleans and '1.0' and '2.0' as numbers, and
+  # pandas also reads 'true' and 'false'. None matched its level, and every contrast column was NA
+  # without a warning. The Python twin's test_autoformula.py holds the same labels.
+  labelled <- function(levels) list(
+    spec_version = "0.3", name = "labels", seed = 4, units = list(subject = list(n = 3)),
+    factors = list(list(name = "f", levels = levels, contrasts = list(u = c(-0.5, 0.5)),
+                        vary_within = "subject")),
+    fixed = list(intercept = 0, coefficients = list(u = 1)),
+    random = stats::setNames(list(), character(0)),
+    response = list(family = "gaussian", name = "y", sigma = 1))
+  path <- tempfile(fileext = ".csv")
+  on.exit(unlink(path))
+  for (levels in list(
+    c("1", "2"), c("0.5", "1"), c("10", "2.5"), c("TRUE", "FALSE"), c("T", "F"), c("TRUE", "F"),
+    c("100000", "0.1"), c("-1", "1e-05"), c("1.0", "2.0"), c("01", "02"), c("1.50", "2.50"),
+    c("+1", "-1"), c("1e3", "1E4"), c(".5", "1."), c(" 1", " 2"), c("inf", "0"),
+    c("0.3333333333333333", "0.6666666666666666"), c("1234567890123456", "1234567890123457"))) {
+    spec <- labelled(levels)
+    utils::write.csv(simulate_design(spec), path, row.names = FALSE)
+    d <- utils::read.csv(path)
+    expect_false(is.character(d$f))
+    expect_identical(expect_no_warning(model_data(spec, d))$u, rep(c(-0.5, 0.5), 3),
+                     info = toString(levels))
+    # A missing label stays missing.
+    d$f[2] <- NA
+    expect_identical(model_data(spec, d)$u, c(-0.5, NA, -0.5, 0.5, -0.5, 0.5))
+  }
+  # A boolean matches in every spelling that R or pandas reads as one.
+  for (levels in list(c("TRUE", "FALSE"), c("True", "False"), c("true", "false"), c("T", "F"),
+                      c("tRUE", "fALSE"))) {
+    spec <- labelled(levels)
+    d <- simulate_design(spec)
+    d$f <- rep(c(TRUE, FALSE), 3)
+    expect_identical(model_data(spec, d)$u, rep(c(-0.5, 0.5), 3), info = toString(levels))
+  }
+  # Where two levels are the same number, the one with the number's own text takes it.
+  spec <- labelled(c("1.0", "1"))
+  d <- simulate_design(spec)
+  d$f <- 1
+  expect_identical(model_data(spec, d)$u, rep(0.5, 6))
+  # A column without a single level draws a warning, and one with some does not.
+  spec <- labelled(c("a", "b"))
+  d <- simulate_design(spec)
+  for (values in list(7, TRUE, "A", NA)) {
+    d$f <- values
+    w <- capture_warnings(u <- model_data(spec, d)$u)
+    expect_identical(w, paste0(
+      "model_data(): no value of the column 'f' is a level of that factor ('a' and 'b'), so its ",
+      "contrast columns are missing in every row. If the data come from a file, read the column as ",
+      "text."))
+    expect_identical(u, rep(NA_real_, 6))
+  }
+  d$f <- c("a", "b", "c", "a", "b", "c")
+  expect_identical(expect_no_warning(model_data(spec, d))$u, rep(c(-0.5, 0.5, NA), 2))
+  expect_no_warning(model_data(spec, d[0, ]))
+})
+
 test_that("model_data() and model_formula() read a specification from its path", {
   # Both documented `spec` as a path or a list, as the other entry points do, and stopped with
   # "subscript out of bounds" on a path. The Python twin's ports read one.
