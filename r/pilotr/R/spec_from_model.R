@@ -250,8 +250,10 @@
       R <- attr(m, "correlation")
       for (i in seq_len(length(nm) - 1L)) for (j in (i + 1L):length(nm)) {
         # A correlation involving a term estimated at zero variance is NaN, and there is no
-        # correlation to record in that case.
-        if (is.finite(R[i, j])) cors[[paste0(nm[i], ",", nm[j])]] <- as.numeric(R[i, j])
+        # correlation to record in that case. In a singular fit, lme4 can return the double next
+        # beyond 1 or -1, which is rounding error and would fail validation, so it is read as 1 or -1.
+        if (is.finite(R[i, j]))
+          cors[[paste0(nm[i], ",", nm[j])]] <- max(-1, min(1, as.numeric(R[i, j])))
       }
     }
   }

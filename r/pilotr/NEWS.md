@@ -1,3 +1,11 @@
+# pilotr (development version)
+
+## Fixes
+
+* `spec_from_model()` carries over a singular pilot fit whose correlation is
+  estimated at 1 or -1, where lme4's rounding error could put the estimate just
+  beyond 1 and the call then stopped with an invalid specification.
+
 # pilotr 0.4.0
 
 ## Upgrading from the previous release (0.3.1)

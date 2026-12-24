@@ -648,6 +648,30 @@ test_that("factors counterbalanced together draw one warning with their joint mu
   expect_identical(nrow(simulate_design(rec)), nrow(pilot))
 })
 
+test_that("a correlation estimated a rounding error beyond one is read as one", {
+  skip_if_not_installed("lme4")
+  # lme4 computes the correlations of a singular fit by a division, which can return the double
+  # next above 1. validate_spec() refused that value, and with it such a pilot.
+  block <- matrix(c(2500, 500, 500, 100), 2)
+  attr(block, "stddev") <- c("(Intercept)" = 50, condb = 10)
+  for (sign in c(1, -1)) {
+    r <- sign * (1 + .Machine$double.eps)
+    attr(block, "correlation") <- matrix(c(1, r, r, 1), 2)
+    entry <- .random_entry(list(subject = block), "subject", list())
+    expect_identical(entry$correlations, list("intercept,condb" = sign))
+  }
+  # A singular pilot, whose correlation is estimated at 1.0000000000000002 on some platforms.
+  set.seed(12)
+  d <- expand.grid(item = 1:10, cond = factor(c("a", "b")), subject = 1:12)
+  d$rt <- 600 + 30 * (d$cond == "b") +
+    rnorm(12, 0, 50)[d$subject] * (1 + 0.2 * (d$cond == "b")) +
+    rnorm(10, 0, 20)[d$item] + rnorm(240, 0, 100)
+  fit <- suppressMessages(lme4::lmer(rt ~ cond + (1 + cond | subject) + (1 | item), data = d))
+  rec <- suppressMessages(spec_from_model(fit))
+  expect_lte(abs(rec$random$subject$correlations[["intercept,condb"]]), 1)
+  expect_identical(nrow(simulate_design(rec)), nrow(d))
+})
+
 test_that("spec_from_model refuses what it cannot read, saying what to do instead", {
   skip_if_not_installed("lme4")
   # No random effects: the part of a specification hardest to guess is missing.
