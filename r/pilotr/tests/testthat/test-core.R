@@ -582,6 +582,16 @@ test_that("correlations that contradict a zero pivot are an error", {
                "factorisation failed at column 'c1' (pivot -3)", fixed = TRUE)
 })
 
+test_that("a singular covariance is accepted in any unit of measurement", {
+  R <- matrix(c(1, 0.8, 0.6, 0.8, 1, 0, 0.6, 0, 1), 3)      # 0.8^2 + 0.6^2 = 1
+  for (sd in c(1e-6, 1, 20, 50, 100, 1e4)) {
+    L <- .cholesky(sd^2 * R)
+    expect_equal(L %*% t(L) / sd^2, R)
+    expect_error(.cholesky(sd^2 * (R + matrix(c(0, 0, 0.001, 0, 0, 0, 0.001, 0, 0), 3))),
+                 "not positive definite")
+  }
+})
+
 # One specification file is run through both engines, so the same mistake has to be reported the
 # same way by both. Each message below is byte-identical to the Python twin's.
 test_that("a whole version is read the same however it was written", {

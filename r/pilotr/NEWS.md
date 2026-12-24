@@ -6,6 +6,15 @@
   estimated at 1 or -1, where lme4's rounding error could put the estimate just
   beyond 1 and the call then stopped with an invalid specification.
 
+* A singular random-effect covariance, such as correlations of 0.8, 0.6 and 0
+  among three terms, is accepted in any unit of measurement. The tolerance for
+  rounding error did not follow the size of the variances, so the same
+  correlations could be accepted with a slope standard deviation of 20 and
+  refused with one of 50. Impossible correlations among standard deviations far
+  below 1, as for amplitudes in volts, could pass, and are now refused. The data
+  of any other specification that was accepted do not change. The releases up to
+  0.4.0 refuse some of the specifications that are now accepted.
+
 * Random-effect correlations that contradict one another are refused in every
   case. Beside a correlation of 1 or -1, they could pass, and `simulate_design()`
   then put another correlation in place of one of them. With 1, 0.5 and -0.5

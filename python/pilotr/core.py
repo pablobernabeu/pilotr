@@ -236,9 +236,9 @@ def cholesky(cov: list[list[float]], label=None, cols=None) -> list[list[float]]
 
     A pivot of exactly zero is left alone. It is a useful case, and no kind of failure: it is
     what a slope with a standard deviation of zero produces, which is how a term is held fixed
-    while the rest of the structure is kept intact. The tolerance absorbs the rounding of an
-    exactly-singular matrix, so a term that is negative only numerically, with no true
-    negativity behind it, is clamped at zero.
+    while the rest of the structure is kept intact. The tolerance, 1e-8 of the term's own
+    variance, absorbs the rounding of an exactly-singular matrix, so a term that is negative only
+    numerically, with no true negativity behind it, is clamped at zero in any unit of measurement.
 
     A column whose pivot is zero has no variance beyond that of the columns before it, so nothing
     may remain of its covariance with a later column. When something does, the correlations
@@ -247,13 +247,12 @@ def cholesky(cov: list[list[float]], label=None, cols=None) -> list[list[float]]
     """
     n = len(cov)
     L = [[0.0] * n for _ in range(n)]
-    tol = sys.float_info.epsilon * n * max([cov[i][i] for i in range(n)] + [1.0])
     for i in range(n):
         for j in range(i + 1):
             s = dot(L[i], L[j], j)
             if i == j:
                 d = cov[i][i] - s
-                if d < -tol:
+                if d < -1e-8 * cov[i][i]:
                     _stop_not_pd(label, cols, i, "pivot %g" % d)
                 L[i][j] = math.sqrt(max(d, 0.0))
             elif L[j][j] != 0.0:

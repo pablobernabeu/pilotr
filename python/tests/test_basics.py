@@ -361,6 +361,21 @@ def test_correlations_that_contradict_a_zero_pivot_are_refused():
         cholesky([[1.0, 2.0], [2.0, 1.0]], "item", cols[:2])
 
 
+def test_a_singular_covariance_is_accepted_in_any_unit_of_measurement():
+    from pilotr.core import cholesky
+    corr = [[1.0, 0.8, 0.6], [0.8, 1.0, 0.0], [0.6, 0.0, 1.0]]  # 0.8^2 + 0.6^2 = 1
+    for sd in (1e-6, 1.0, 20.0, 50.0, 100.0, 1e4):
+        L = cholesky([[sd ** 2 * v for v in row] for row in corr])
+        for i in range(3):
+            for j in range(3):
+                assert sum(L[i][k] * L[j][k] for k in range(3)) / sd ** 2 == pytest.approx(
+                    corr[i][j], abs=1e-8)
+        beyond = [row[:] for row in corr]
+        beyond[0][2] = beyond[2][0] = 0.601
+        with pytest.raises(ValueError, match="not positive definite"):
+            cholesky([[sd ** 2 * v for v in row] for row in beyond])
+
+
 def test_a_whole_version_is_read_the_same_however_it_was_written():
     # R renders the JSON number 1.0 as "1", Python as "1.0". Neither engine may call it malformed.
     for declared in (1.0, 1, "1"):

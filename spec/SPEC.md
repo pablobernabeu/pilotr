@@ -308,7 +308,8 @@ as the emitted analysis model. A 0.2 implementation draws an interaction slope a
 it, so the simulated data lack variance that the specification declares, and the power computed
 from them is overstated, the anticonservative direction against which Barr et al. (2013) warn.
 
-`Σ` must be positive definite. One that is not is an error naming the grouping factor and the
+`Σ` must be positive definite or singular, as it is with a correlation of 1 or with correlations
+of 0.8, 0.6 and 0 among three terms. Any other is an error naming the grouping factor and the
 random-effect column at which the factorisation failed. Clamping the failing pivot at zero and
 continuing would produce random effects whose standard deviations are several times the requested
 ones without reporting anything. A standard deviation of exactly zero is a different matter and
@@ -854,13 +855,12 @@ factorised row by row by the Cholesky–Banachiewicz algorithm. Every sum is a l
 index order, and an empty one is 0.
 
 ```
-tol ← ε · q · max(Σ[1,1], …, Σ[q,q], 1)          with ε = 2^−52
 for i = 1, …, q:
     for j = 1, …, i:
         s ← L[i,1]·L[j,1] + … + L[i,j−1]·L[j,j−1]
         if i = j:
             d ← Σ[i,i] − s
-            refuse if d < −tol, otherwise L[i,i] ← sqrt(max(d, 0))
+            refuse if d < −10^−8 · Σ[i,i], otherwise L[i,i] ← sqrt(max(d, 0))
         else if L[j,j] ≠ 0:
             L[i,j] ← (Σ[i,j] − s) / L[j,j]
         otherwise:

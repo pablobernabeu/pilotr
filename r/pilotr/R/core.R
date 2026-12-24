@@ -135,9 +135,9 @@ as241 <- function(p) {
 #
 # A pivot of exactly zero is left alone. It is a useful case, and no kind of failure: it is
 # what a slope with a standard deviation of zero produces, which is how a term is held fixed
-# while the rest of the structure is kept intact. The tolerance below absorbs the rounding of
-# an exactly-singular matrix, so a term that is negative only numerically, with no true
-# negativity behind it, is clamped at zero.
+# while the rest of the structure is kept intact. The tolerance below, 1e-8 of the term's own
+# variance, absorbs the rounding of an exactly-singular matrix, so a term that is negative only
+# numerically, with no true negativity behind it, is clamped at zero in any unit of measurement.
 #
 # A column whose pivot is zero has no variance beyond that of the columns before it, so nothing may
 # remain of its covariance with a later column. When something does, the correlations contradict one
@@ -145,12 +145,11 @@ as241 <- function(p) {
 # two standard deviations' product is taken for rounding.
 .cholesky <- function(cov, label = NULL, cols = NULL) {
   n <- nrow(cov); L <- matrix(0, n, n)
-  tol <- .Machine$double.eps * n * max(c(diag(cov), 1))
   for (i in 1:n) for (j in 1:i) {
     s <- .dot(L[i, ], L[j, ], j - 1)
     if (i == j) {
       d <- cov[i, i] - s
-      if (d < -tol) .stop_not_pd(label, cols, i, sprintf("pivot %s", .num_g(d)))
+      if (d < -1e-8 * cov[i, i]) .stop_not_pd(label, cols, i, sprintf("pivot %s", .num_g(d)))
       L[i, j] <- sqrt(max(d, 0))
     } else if (L[j, j] != 0) {
       L[i, j] <- (cov[i, j] - s) / L[j, j]
