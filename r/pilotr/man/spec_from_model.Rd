@@ -184,13 +184,16 @@ split a name with several underscores. A recognised product column is reported a
 
 Grouping factors named \code{subject} and \code{item} are used as they stand. Otherwise, the one with the
 most levels becomes \code{subject}, the largest remaining factor that is crossed with it becomes
-\code{item}, and every other grouping factor becomes an extra \code{random} entry with the \code{over} and
-\code{n} fields that pilotr's additional grouping factors take, \code{over} being decided by which unit
-the factor partitions. A nested term such as \code{(1 | site/subject)} therefore gives subjects and
-an extra entry \code{site} over them. Any renaming is reported by a message and recorded in the
-\code{group_mapping} attribute of the result. When each subject saw only some of the items, the
-item unit gains a \code{per_subject} count, so that the recovered design keeps the partial crossing
-of the original.
+\code{item}, and every other grouping factor whose groups hold whole subjects or whole items becomes
+an extra \code{random} entry with the \code{over} and \code{n} fields that pilotr's additional grouping
+factors take, \code{over} being decided by which unit the factor partitions. A nested term such as
+\code{(1 | site/subject)} therefore gives subjects and an extra entry \code{site} over them. A term whose
+groups hold neither has no counterpart in a specification and is refused, such as
+\code{(1 | subject:item)}, or \code{(1 | subject:cond)} for a condition that varies within subjects. A
+random slope, \code{(1 + cond | subject)}, holds the variation of the latter, and the message
+proposes it. Any renaming is reported by a message and recorded in the \code{group_mapping} attribute
+of the result. When each subject saw only some of the items, the item unit gains a \code{per_subject}
+count, so that the recovered design keeps the partial crossing of the original.
 
 A factor that varies within both units is crossed with every subject-item pair unless it sets
 \code{counterbalance}, a field of specification version 0.4. A pilot run in counterbalanced lists,

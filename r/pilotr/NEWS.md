@@ -19,6 +19,12 @@
   documented, where one with more levels than the participants became the
   subjects and the participants the items.
 
+* `spec_from_model()` refuses a random term whose groups hold neither whole
+  subjects nor whole items, such as `(1 | subject:cond)` or
+  `(1 | subject:item)`, and proposes a random slope where one holds the same
+  variation. It recorded the term as groups of whole subjects, or took its
+  groups for the subjects, so that power could be far too high.
+
 # pilotr 0.4.0
 
 ## Upgrading from the previous release (0.3.1)

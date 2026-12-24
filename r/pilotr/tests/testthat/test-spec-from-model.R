@@ -764,6 +764,52 @@ test_that("a grouping factor named item stays the items when it has the most lev
   expect_identical(rec$random$category[c("over", "n")], list(over = "subject", n = 5L))
 })
 
+test_that("spec_from_model refuses a grouping factor that divides both units", {
+  skip_if_not_installed("lme4")
+  set.seed(4)
+  d <- expand.grid(item = 1:15, cond = factor(c("a", "b")), subject = 1:24)
+  d$rt <- 600 + 30 * (d$cond == "b") +
+    rnorm(48, 0, 60)[(d$subject - 1) * 2 + as.integer(d$cond)] +
+    rnorm(15, 0, 20)[d$item] + rnorm(720, 0, 80)
+  d$participant <- d$subject
+  d$stim <- d$item
+  fit <- function(...) suppressMessages(
+    lme4::lmer(stats::reformulate(c("cond", ...), "rt"), data = d))
+  said <- function(term, slope = NULL) paste0(
+    "spec_from_model() cannot carry the random effects of '", term, "', whose groups hold neither ",
+    "whole subjects nor whole items, since a specification has no field for them. Refit the model ",
+    if (is.null(slope)) "without this term."
+    else paste0("with a random slope in place of this term, ", slope, "."))
+  # The term gives each subject an effect of its own in each condition. It was recorded as grouping
+  # subjects, which gave each subject one draw for both conditions, so the data lacked the variation
+  # of the effect between subjects and power was overstated.
+  crossed <- fit("(1 | subject)", "(1 | subject:cond)", "(1 | item)")
+  expect_error(spec_from_model(crossed), said("subject:cond", "(1 + cond | subject)"),
+               fixed = TRUE)
+  expect_error(spec_from_model(fit("(1 | subject)", "(1 | item)", "(1 | cond:item)")),
+               said("cond:item", "(1 + cond | item)"), fixed = TRUE)
+  # With other names, the largest grouping factor, 'cond:participant', was taken as 48 subjects.
+  expect_error(spec_from_model(fit("(1 | participant)", "(1 | cond:participant)", "(1 | stim)")),
+               said("cond:participant", "(1 + cond | participant)"), fixed = TRUE)
+  expect_error(spec_from_model(fit("(1 | participant)", "(1 | stim)", "(1 | stim:cond)")),
+               said("stim:cond", "(1 + cond | stim)"), fixed = TRUE)
+  # No slope stands in for a term that holds both units.
+  expect_error(spec_from_model(fit("(1 | subject)", "(1 | item)", "(1 | subject:item)")),
+               said("subject:item"), fixed = TRUE)
+  expect_error(spec_from_model(fit("(1 | participant)", "(1 | stim)", "(1 | participant:stim)")),
+               said("participant:stim"), fixed = TRUE)
+  # Without items, the message speaks of subjects only.
+  expect_error(spec_from_model(fit("(1 | subject)", "(1 | subject:cond)")),
+               "'subject:cond', whose groups do not hold whole subjects, since", fixed = TRUE)
+
+  # The model that the message proposes keeps the standard error of the effect, which follows from
+  # the returned specification.
+  slope <- fit("(1 + cond | subject)", "(1 | item)")
+  rec <- suppressMessages(spec_from_model(slope))
+  se <- sqrt(rec$random$subject$slopes$condb^2 / 24 + 2 * rec$response$sigma^2 / (24 * 15))
+  expect_equal(se, sqrt(stats::vcov(crossed)["condb", "condb"]), tolerance = 0.01)
+})
+
 test_that("spec_from_model refuses what it cannot read, saying what to do instead", {
   skip_if_not_installed("lme4")
   # No random effects: the part of a specification hardest to guess is missing.
