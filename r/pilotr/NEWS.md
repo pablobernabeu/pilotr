@@ -6,6 +6,11 @@
   estimated at 1 or -1, where lme4's rounding error could put the estimate just
   beyond 1 and the call then stopped with an invalid specification.
 
+* Random-effect correlations that contradict one another are refused in every
+  case. Beside a correlation of 1 or -1, they could pass, and `simulate_design()`
+  then put another correlation in place of one of them. With 1, 0.5 and -0.5
+  among three terms, it simulated 0.5 for the -0.5.
+
 * `spec_from_model()` refuses a fit with prior weights or an offset, saying how
   to refit the model, where it ignored both, so that `sigma` or the intercept
   of the specification was wrong and an offset could become a predictor.

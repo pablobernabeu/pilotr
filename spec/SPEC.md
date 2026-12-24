@@ -861,9 +861,14 @@ for i = 1, …, q:
         if i = j:
             d ← Σ[i,i] − s
             refuse if d < −tol, otherwise L[i,i] ← sqrt(max(d, 0))
+        else if L[j,j] ≠ 0:
+            L[i,j] ← (Σ[i,j] − s) / L[j,j]
         otherwise:
-            L[i,j] ← (Σ[i,j] − s) / L[j,j] if L[j,j] ≠ 0, otherwise 0
+            refuse if |Σ[i,j] − s| > 10^−6 · √Σ[i,i] · √Σ[j,j], otherwise L[i,j] ← 0
 ```
+
+The last refusal is of correlations that contradict one another beside a term without variance of
+its own, as 1, 0.5 and −0.5 do among three terms. No pivot is negative there.
 
 Each unit, or each group of an additional grouping factor, then takes `b ← L · z` for `q` new
 normals, each element of `b` a left fold over all `q` terms of its row.

@@ -564,6 +564,24 @@ test_that("a non-positive-definite random-effect covariance is an error", {
   expect_error(simulate_design(spec), "not positive definite")
 })
 
+# The messages of this and the next refusal are byte-identical to the Python twin's.
+test_that("correlations that contradict a zero pivot are an error", {
+  cov <- function(ab, ac, bc) matrix(c(1, ab, ac, ab, 1, bc, ac, bc, 1), 3)
+  cols <- c("(intercept)", "c1", "c2")
+  # c1 is the intercept again, so its correlation with c2 has to be the intercept's.
+  expect_error(.cholesky(cov(1, 0.5, -0.5), "subject", cols),
+               paste("factorisation failed at column 'c2' (a remaining covariance of -1 with",
+                     "column 'c1', whose pivot is 0)"), fixed = TRUE)
+  expect_error(.cholesky(cov(1, 0.5, -0.5)), "failed at position 3 (a remaining covariance",
+               fixed = TRUE)
+  L <- .cholesky(cov(1, 0.5, 0.5))
+  expect_equal(L %*% t(L), cov(1, 0.5, 0.5))
+  # A term held at zero varies with nothing, whatever correlation is given for it.
+  expect_identical(.cholesky(matrix(c(0, 0, 0, 1), 2)), matrix(c(0, 0, 0, 1), 2))
+  expect_error(.cholesky(matrix(c(1, 2, 2, 1), 2), "item", cols[1:2]),
+               "factorisation failed at column 'c1' (pivot -3)", fixed = TRUE)
+})
+
 # One specification file is run through both engines, so the same mistake has to be reported the
 # same way by both. Each message below is byte-identical to the Python twin's.
 test_that("a whole version is read the same however it was written", {

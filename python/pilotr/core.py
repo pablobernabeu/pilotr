@@ -201,21 +201,26 @@ def dot(a, b, m: int) -> float:
     return s
 
 
-def _stop_not_pd(label, cols, i: int, d: float):
+def _column_at(cols, i: int) -> str:
+    """A random-effect column as a message names it, by its position when it has no known name."""
+    if cols is not None and len(cols) > i:
+        return "column '%s'" % cols[i]
+    return "position %d" % (i + 1)
+
+
+def _stop_not_pd(label, cols, i: int, reason: str):
     """Report which grouping factor failed, which random-effect column the factorisation
-    reached, and how negative the pivot was. The offending column is more actionable than the
+    reached, and why, in `reason`. The offending column is more actionable than the
     smallest eigenvalue of the whole matrix, because it points at the correlations the user has
     to change, and it costs no extra numerics, so the R and Python ports report it identically.
     """
-    where = ((" at column '%s'" % cols[i]) if cols is not None and len(cols) > i
-             else " at position %d" % (i + 1))
     involved = ("" if cols is None else " Check the correlations among %s."
                 % ", ".join("'%s'" % c for c in cols[:i + 1]))
     raise ValueError(
         "the random-effect covariance for '%s' is not positive definite: the Cholesky "
-        "factorisation failed%s (pivot %g).%s No random-effect distribution has the requested "
+        "factorisation failed at %s (%s).%s No random-effect distribution has the requested "
         "standard deviations and correlations."
-        % (label if label is not None else "unknown group", where, d, involved))
+        % (label if label is not None else "unknown group", _column_at(cols, i), reason, involved))
 
 
 def cholesky(cov: list[list[float]], label=None, cols=None) -> list[list[float]]:
@@ -234,6 +239,11 @@ def cholesky(cov: list[list[float]], label=None, cols=None) -> list[list[float]]
     while the rest of the structure is kept intact. The tolerance absorbs the rounding of an
     exactly-singular matrix, so a term that is negative only numerically, with no true
     negativity behind it, is clamped at zero.
+
+    A column whose pivot is zero has no variance beyond that of the columns before it, so nothing
+    may remain of its covariance with a later column. When something does, the correlations
+    contradict one another, as 1, 0.5 and -0.5 do among three terms, and no later pivot shows it.
+    Up to 1e-6 of the two standard deviations' product is taken for rounding.
     """
     n = len(cov)
     L = [[0.0] * n for _ in range(n)]
@@ -244,10 +254,15 @@ def cholesky(cov: list[list[float]], label=None, cols=None) -> list[list[float]]
             if i == j:
                 d = cov[i][i] - s
                 if d < -tol:
-                    _stop_not_pd(label, cols, i, d)
+                    _stop_not_pd(label, cols, i, "pivot %g" % d)
                 L[i][j] = math.sqrt(max(d, 0.0))
+            elif L[j][j] != 0.0:
+                L[i][j] = (cov[i][j] - s) / L[j][j]
             else:
-                L[i][j] = (cov[i][j] - s) / L[j][j] if L[j][j] != 0.0 else 0.0
+                rest = cov[i][j] - s
+                if abs(rest) > 1e-6 * math.sqrt(cov[i][i]) * math.sqrt(cov[j][j]):
+                    _stop_not_pd(label, cols, i, "a remaining covariance of %g with %s, whose "
+                                 "pivot is 0" % (rest, _column_at(cols, j)))
     return L
 
 
