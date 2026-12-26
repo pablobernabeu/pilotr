@@ -242,7 +242,7 @@ response_variance <- function(spec) {
     Sigma <- re$L %*% t(re$L)
     # x collects the intercept (always 1) and this group's slope columns, per row.
     X <- cbind(1, if (length(re$cols) > 1L)
-      do.call(cbind, columns[re$cols[-1L]]) else NULL)
+      do.call(cbind, unname(columns[re$cols[-1L]])) else NULL)
     # mean over rows of x' Sigma x, which averages over the random-effect distribution exactly.
     M <- crossprod(X) / nrow(X)
     out[[g]] <- sum(Sigma * M)
@@ -379,7 +379,10 @@ response_variance <- function(spec) {
 #' standard deviation, and the residual standard deviation where there is one, by a common factor.
 #' For the families with a free residual, that leaves every ratio between components unchanged, so
 #' it rescales the outcome without altering the design's character. It is also the only option for
-#' the families whose residual is fixed by the link.
+#' the families whose residual is fixed by the link. For `gaussian` and `exgaussian`, whose response
+#' is on the scale that changes, a factor below 1 also raises `round`, the number of decimals the
+#' response is recorded to, by enough decimals to keep the precision it had. A response recorded to
+#' whole milliseconds and divided by 125 is then recorded to three decimals.
 #'
 #' For those, the residual cannot be rescaled at all, so the structural part alone has to close the
 #' gap and the target has to exceed the link's own contribution. A `bernoulli` or `ordinal` design
@@ -508,5 +511,14 @@ calibrate_response <- function(spec, target_var = 1, tune = c("sigma", "all"),
   }
   if (has_sigma) spec[["response"]][["sigma"]] <- spec[["response"]][["sigma"]] * k
   if (identical(family, "exgaussian")) spec[["response"]][["beta"]] <- beta * k
+  # These two families put the response itself on the new scale, where the decimals that recorded
+  # milliseconds could leave nothing but whole standard deviations. A smaller scale therefore gets
+  # as many more decimals as the factor takes away. The allowance of 1e-9 keeps rounding error from
+  # adding one, as when the design already meets the target and the factor falls just short of 1.
+  ndp <- spec[["response"]][["round"]]
+  if (family %in% c("gaussian", "exgaussian") && !is.null(ndp)) {
+    more <- ceiling(-log10(k) - 1e-9)
+    if (more > 0) spec[["response"]][["round"]] <- ndp + more
+  }
   spec
 }

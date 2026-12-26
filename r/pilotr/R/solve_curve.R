@@ -82,8 +82,8 @@
 .SOLVE_INV_SQRT_2PI <- 0.3989422804014327
 
 # Every number that reaches a refusal message goes through this, so that the two engines format
-# it the same way. Both call the C library's %g on a double.
-.solve_num <- function(v) sprintf("%g", v)
+# it the same way, with six significant digits of its exact value.
+.solve_num <- function(v) .num_g(v)
 
 # The scale the fit is linear on, and its inverse. The inverse is applied to the solved point and
 # to both interval bounds, so it has to be monotone across everything the fit can return; under
@@ -275,8 +275,9 @@
 #'   value. `NULL`, the default, takes `n_returned`, `n_converged` or `n_sims`, whichever is
 #'   present.
 #' @param effect Which focal effect to solve for, when the curve holds more than one. Matched
-#'   against the `effect` or `param` column. `NULL`, the default, uses every row, which is
-#'   correct only when the curve holds one effect.
+#'   against the `effect` or `param` column, and not against a leading column of swept values that
+#'   has one of these names. `NULL`, the default, uses every row, which is correct only when the
+#'   curve holds one effect.
 #' @param transform The scale the swept value is fitted on: `"sqrt"` (the default, for a sample
 #'   size), `"identity"` or `"log"`.
 #' @param level Confidence level for the reported interval.
@@ -445,13 +446,17 @@ target_n <- function(curve, target = 0.8, ...) {
          call. = FALSE)
 }
 
-# The rows to fit, after selecting a focal effect if one was named.
+# The rows to fit, after selecting a focal effect if one was named. The columns are taken by
+# position, since a sweep of the coefficient called 'effect' leads with a column of that name, and
+# a leading column of numbers holds the swept values.
 .solve_rows <- function(curve, effect) {
   if (is.null(effect)) return(seq_len(nrow(curve)))
-  col <- .SOLVE_EFFECT[.SOLVE_EFFECT %in% names(curve)]
+  col <- which(names(curve) %in% .SOLVE_EFFECT)
+  if (length(col) > 1L && is.numeric(curve[[1L]])) col <- setdiff(col, 1L)
   if (!length(col))
     stop("`curve` has no 'effect' or 'param' column to select a focal effect from.", call. = FALSE)
-  have <- as.character(curve[[col[1]]])
+  col <- col[order(match(names(curve)[col], .SOLVE_EFFECT))]
+  have <- as.character(curve[[col[1L]]])
   keep <- which(have == as.character(effect))
   if (!length(keep))
     stop(sprintf("`curve` holds no focal effect named '%s'. It holds: %s.",

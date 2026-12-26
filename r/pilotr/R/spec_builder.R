@@ -56,7 +56,10 @@ default_response_name <- function(family) {
 #'   within design with items, and is ignored in any other design.
 #' @details
 #' A response of the Gaussian, lognormal, shifted lognormal or ex-Gaussian family is rounded to
-#' four decimals, and a `beta` response is left unrounded. Rounding moves every proportion near 0
+#' four decimals, and a `beta` response is left unrounded. A warning says so when the residual
+#' standard deviation of a Gaussian or ex-Gaussian response is below 0.0001, as it is for an
+#' amplitude in volts, because four decimals then leave little or nothing of the response. For a
+#' `beta` response, rounding moves every proportion near 0
 #' or 1 onto the nearest value inside the interval at that many decimals. At four decimals, 9.8% of the
 #' 40,000 rows of a design with `phi = 0.8` landed on 0.0001 or 0.9999, and rows at such a bound
 #' dominate a Beta likelihood (see [brms_bridge()]). Unrounded, the data keep the distribution the
@@ -126,6 +129,13 @@ build_spec <- function(p) {
   if (p$family %in% c("gaussian", "lognormal", "shifted_lognormal", "exgaussian")) {
     resp$sigma <- p$sigma
     resp$round <- 4L
+    # A response measured in small units, such as an amplitude in volts, can be 0 in every row at
+    # four decimals.
+    noise <- switch(p$family, gaussian = p$sigma, exgaussian = sqrt(p$sigma^2 + p$beta^2), NA_real_)
+    if (isTRUE(noise > 0 && noise < 1e-4))
+      warning("build_spec() rounds the response to 4 decimals, which is coarser than its residual ",
+              "standard deviation of ", .num_g(noise), ". Set more decimals in `spec$response$round`, ",
+              "or state the response in smaller units, such as microvolts for volts.", call. = FALSE)
   }
   if (p$family == "shifted_lognormal") resp$shift <- p$shift
   # The ex-Gaussian's exponential scale, which validate_spec() requires along with sigma.
@@ -281,6 +291,56 @@ build_spec <- function(p) {
   c(p, a2 * b2 - (((p - a1 * b1) - a2 * b1) - a1 * b2))
 }
 
+# a * 10^k rounded to a whole number, an exact tie going to the even one, for a >= 0. The remainder
+# is formed without error, so the result is that of the exact value of `a`. NA where 10^k or the
+# result is too large to be exact.
+.scaled_whole <- function(a, k) {
+  if (abs(k) > 22L) return(NA_real_)
+  p10 <- 1
+  for (i in seq_len(abs(k))) p10 <- p10 * 10
+  if (k >= 0L) {
+    p <- .two_prod(a, p10)
+    n <- floor(p[1L])
+    beyond_half <- ((p[1L] - n) - 0.5) + p[2L]
+  } else {
+    n <- floor(a / p10)
+    p <- .two_prod(n, p10)
+    beyond_half <- ((a - p[1L]) - p[2L]) - p10 / 2
+  }
+  if (n >= 2^53) return(NA_real_)
+  if (beyond_half > 0 || (beyond_half == 0 && n %% 2 == 1)) n + 1 else n
+}
+
+# A number as C's "%.<digits>f" and "%.<sig>g" write it, and as Python does. R's sprintf() does not
+# always do so on Windows, where "%.3f" gives 0.012 for 0.0125, a double just above that decimal.
+# Text that the Python package writes as well therefore goes through these. sprintf() keeps the
+# values that are not finite and those too large or small for exact arithmetic.
+.num_fixed <- function(v, digits) {
+  vapply(as.numeric(v), function(x) {
+    n <- if (is.finite(x)) .scaled_whole(abs(x), digits) else NA_real_
+    if (is.na(n)) return(sprintf("%.*f", as.integer(digits), x))
+    s <- sprintf("%.0f", n)
+    s <- paste0(strrep("0", max(0L, digits + 1L - nchar(s))), s)
+    at <- nchar(s) - digits
+    paste0(if (x < 0) "-", substr(s, 1L, at), ".", substr(s, at + 1L, nchar(s)))
+  }, character(1))
+}
+.num_g <- function(v, sig = 6L) {
+  vapply(as.numeric(v), function(x) {
+    e <- if (is.finite(x) && x != 0) as.integer(sub("^.*e", "", sprintf("%.17e", x))) else 0L
+    n <- if (is.finite(x) && x != 0) .scaled_whole(abs(x), sig - 1L - e) else NA_real_
+    if (is.na(n)) return(sprintf("%.*g", sig, x))
+    if (n >= 10^sig) { n <- n / 10; e <- e + 1L }
+    s <- sprintf("%.0f", n)
+    plain <- e >= -4L && e < sig
+    if (plain && e < 0L) s <- paste0(strrep("0", -e), s)
+    at <- if (plain) max(e, 0L) + 1L else 1L
+    decimals <- sub("0+$", "", substr(s, at + 1L, nchar(s)))
+    paste0(if (x < 0) "-", substr(s, 1L, at), if (nzchar(decimals)) ".", decimals,
+           if (!plain) sprintf("e%s%02d", if (e < 0L) "-" else "+", abs(e)))
+  }, character(1))
+}
+
 # The wrapper that carries an already-formatted number through jsonlite as a string.
 #
 # It is lengthened until it appears nowhere in the specification's own text, because a factor
@@ -353,6 +413,11 @@ build_spec <- function(p) {
 #'   factor_name = "group", lev1 = "a", lev2 = "b", n_subject = 20,
 #'   intercept = 0, effect = 0.5, family = "gaussian", resp_name = "", sigma = 1))
 #' cat(spec_json(spec))
+#'
+#' # A specification file is UTF-8. With useBytes = TRUE, writeLines() writes the text as it is,
+#' # where it would otherwise change letters beyond ASCII in a session with another encoding.
+#' f <- tempfile(fileext = ".json")
+#' writeLines(spec_json(spec), f, useBytes = TRUE)
 #' @export
 spec_json <- function(spec) {
   tag <- .free_number_tag(spec)
@@ -376,6 +441,22 @@ spec_json <- function(spec) {
   sprintf("jsonlite::fromJSON(\"%s\")", .shortest_double(z))
 }
 
+# JSON with every character beyond ASCII written as its \uXXXX escape, a surrogate pair beyond the
+# basic plane, as it is embedded in a script. R takes the bytes of such a character in a script
+# for others unless the session's locale is UTF-8, which a batch job's often is not, while a JSON
+# reader reads the escape alike everywhere.
+.ascii_json <- function(txt) {
+  cp <- utf8ToInt(enc2utf8(txt))
+  if (anyNA(cp) || all(cp < 128L)) return(txt)
+  chars <- intToUtf8(cp, multiple = TRUE)
+  chars[cp >= 128L] <- vapply(cp[cp >= 128L], function(p) {
+    if (p < 65536L) return(sprintf("\\u%04x", p))
+    p <- p - 65536L
+    sprintf("\\u%04x\\u%04x", 55296L + p %/% 1024L, 56320L + p %% 1024L)
+  }, character(1))
+  paste(chars, collapse = "")
+}
+
 # Text as an R raw string, which the parser takes character for character, quotation marks and
 # backslashes included (R >= 4.0.0). Dashes are added to the delimiter until its closing form, a
 # parenthesis, the dashes and a quotation mark, occurs nowhere in the text.
@@ -386,9 +467,25 @@ spec_json <- function(spec) {
 }
 
 # Backtick-quote a list name unless it is already a syntactic R name. Coefficient and
-# correlation keys such as "cond:z_freq" and "intercept,cond" are not.
+# correlation keys such as "cond:z_freq" and "intercept,cond" are not, nor is a reserved word such
+# as "if". A name with letters beyond ASCII is always quoted, so that the script is the same
+# whatever the session's locale.
 .r_name <- function(n) {
-  if (grepl("^[A-Za-z.][A-Za-z0-9._]*$", n) && !grepl("^\\.[0-9]", n)) n else paste0("`", n, "`")
+  if (grepl("^[A-Za-z.][A-Za-z0-9._]*$", n) && make.names(n) == n) n
+  else paste0("`", gsub("([\\\\`])", "\\\\\\1", n), "`")
+}
+
+# Text as an R string. encodeString() writes a letter that the session's locale cannot show as
+# '<U+00E1>', so it is given the ASCII characters alone, and the others stand as they are.
+.r_string <- function(x) {
+  vapply(as.character(x), function(s) {
+    cp <- utf8ToInt(enc2utf8(s))
+    if (anyNA(cp) || all(cp < 128L)) return(encodeString(s, quote = "\""))
+    chars <- intToUtf8(cp, multiple = TRUE)
+    near <- encodeString(chars[cp < 128L], quote = "\"")
+    chars[cp < 128L] <- substr(near, 2L, nchar(near) - 1L)
+    paste0("\"", paste(chars, collapse = ""), "\"")
+  }, character(1), USE.NAMES = FALSE)
 }
 
 # An R value as an R expression, built term by term so that every number goes through
@@ -403,7 +500,7 @@ spec_json <- function(spec) {
     }, character(1))
     return(paste0("list(", paste(parts, collapse = ", "), ")"))
   }
-  v <- if (is.character(x)) encodeString(x, quote = "\"")
+  v <- if (is.character(x)) .r_string(x)
   else if (is.logical(x)) ifelse(is.na(x), "NA", ifelse(x, "TRUE", "FALSE"))
   else if (is.integer(x)) ifelse(is.na(x), "NA_integer_", paste0(format(x), "L"))
   else vapply(x, .num_literal, character(1))
@@ -436,7 +533,8 @@ spec_json <- function(spec) {
 #' be left to R's own parser. On a build without long-double arithmetic, such as R on Apple
 #' silicon, that parser can read a 17-digit decimal one unit in the last place away. `deparse()`
 #' is no alternative either, since it prints 15 significant digits and `deparse(1/3)` reads back
-#' as a different double.
+#' as a different double. Letters beyond ASCII are written as JSON escapes, which [load_spec()]
+#' reads as those letters whatever the locale the script runs in.
 #'
 #' @param spec A design specification (list), as produced by [build_spec()], or the path of a
 #'   specification file for [load_spec()] to read.
@@ -463,7 +561,7 @@ generate_r_script <- function(spec) {
     "library(pilotr)\n\n",
     "# The specification as spec_json() writes it. load_spec() reads it with jsonlite, which\n",
     "# recovers every number exactly on every build of R.\n",
-    "spec <- load_spec(", .r_raw_string(spec_json(spec)), ")\n\n",
+    "spec <- load_spec(", .r_raw_string(.ascii_json(spec_json(spec))), ")\n\n",
     "data <- simulate_design(spec)              # analysis-ready data frame\n",
     "# write.csv(data, \"data.csv\", row.names = FALSE)\n",
     hint[["analysis"]]
@@ -486,7 +584,7 @@ generate_r_script <- function(spec) {
       analysis = "# pow <- power_design(spec, n_sims = 1000)   # power with Type S and Type M\n"))
   if (isTRUE(spec[["response"]][["family"]] %in% c("ordinal", "beta"))) {
     focal <- names(spec[["fixed"]][["coefficients"]])
-    focal <- if (length(focal)) encodeString(focal[1L], quote = "\"") else "..."
+    focal <- if (length(focal)) .r_string(focal[1L]) else "..."
     return(list(install = cran, analysis = sprintf(paste0(
       "# generate_design_analysis(spec, focal = %s, file = \"design_analysis.R\")   ",
       "# Bayesian design analysis on the link scale\n"), focal)))

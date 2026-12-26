@@ -228,18 +228,21 @@
   pcol <- if (is.null(co)) NA_character_ else intersect(c("Pr(>|t|)", "Pr(>|z|)"), colnames(co))[1]
   est <- if (inherits(f$fit, "merMod")) lme4::fixef(f$fit) else stats::coef(f$fit)
   se <- sqrt(diag(as.matrix(stats::vcov(f$fit))))
-  present <- stats::setNames(fnames %in% names(est), fnames)
+  at <- .coef_at(fnames, names(est))
+  present <- stats::setNames(!is.na(at), fnames)
   e <- na; s_e <- na; pv <- na
   for (fn in fnames[present]) {
-    e[fn] <- est[[fn]]
-    s_e[fn] <- se[[fn]]
+    # The coefficient under the name the fit gives it, in backticks when it is not syntactic.
+    term <- names(est)[at[match(fn, fnames)]]
+    e[fn] <- est[[term]]
+    s_e[fn] <- se[[term]]
     # That column holds the p-value the power functions test against. When the cheaper fitter was
     # used, or the column is missing, the p-value stays NA and the caller reports the effect as
     # untested, and assumes nothing about it. A coefficient that lm() could not estimate, whose
     # row summary() leaves out, is treated in the same way.
-    if (!is.na(pcol) && fn %in% rownames(co))
-      pv[fn] <- if (alternative == "two.sided") co[fn, pcol]
-                else .one_sided_p(co, fn, pcol, f$fit, alternative)
+    if (!is.na(pcol) && term %in% rownames(co))
+      pv[fn] <- if (alternative == "two.sided") co[term, pcol]
+                else .one_sided_p(co, term, pcol, f$fit, alternative)
   }
   list(present = present, est = e, se = s_e, p = pv, coef_names = names(est), fitted = TRUE,
        singular = f$singular, warned = length(f$messages) > 0L, converged = f$converged,
@@ -304,7 +307,8 @@
     "focal effect%s %s never appeared in the fitted model, so %s results are empty by construction; the fitted coefficients are %s",
     if (length(missing) > 1) "s" else "", paste(sprintf("'%s'", missing), collapse = ", "),
     if (length(missing) > 1) "their" else "its",
-    if (is.null(coef_names)) "unavailable" else paste(sprintf("'%s'", coef_names), collapse = ", ")),
+    if (is.null(coef_names)) "unavailable"
+    else paste(sprintf("'%s'", .bare_names(coef_names)), collapse = ", ")),
     call. = FALSE)
 }
 

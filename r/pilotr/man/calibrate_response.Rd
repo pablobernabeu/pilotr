@@ -51,7 +51,10 @@ returning a negative variance.
 standard deviation, and the residual standard deviation where there is one, by a common factor.
 For the families with a free residual, that leaves every ratio between components unchanged, so
 it rescales the outcome without altering the design's character. It is also the only option for
-the families whose residual is fixed by the link.
+the families whose residual is fixed by the link. For \code{gaussian} and \code{exgaussian}, whose response
+is on the scale that changes, a factor below 1 also raises \code{round}, the number of decimals the
+response is recorded to, by enough decimals to keep the precision it had. A response recorded to
+whole milliseconds and divided by 125 is then recorded to three decimals.
 
 For those, the residual cannot be rescaled at all, so the structural part alone has to close the
 gap and the target has to exceed the link's own contribution. A \code{bernoulli} or \code{ordinal} design

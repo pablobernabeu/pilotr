@@ -323,7 +323,38 @@ test_that("printing a report writes its Markdown and nothing else", {
   expect_identical(shown$value, rep)
 })
 
+test_that("a report saved as its help page says is UTF-8 in every locale", {
+  # cat() wrote 'm<U+00ED>nima' for an accented justification in a C locale.
+  why <- "Diferencia m\u00ednima de inter\u00e9s."
+  report <- power_report(fake_mixed(), justification = why)
+  f <- tempfile(fileext = ".md")
+  on.exit(unlink(f))
+  in_c_locale(writeLines(enc2utf8(report), f, sep = "", useBytes = TRUE))
+  expect_identical(read_utf8(f), enc2utf8(as.character(unclass(report))))
+  expect_true(grepl(why, read_utf8(f), fixed = TRUE))
+})
+
 test_that("the report is the same on every call", {
   expect_identical(power_report(fake_mixed(), solved = fake_solved(), null_result = fake_null()),
                    power_report(fake_mixed(), solved = fake_solved(), null_result = fake_null()))
+})
+
+# On Windows, sprintf() rounds a double that lies just off a tie, or on one, as though the digits
+# shown at its nearest 15 or 16 were all it had: 13 / 400 is 0.0325000000000000011, and "%.3f" gave
+# 0.032. The Python twin then wrote another text from the same counts. The values expected here are
+# Python's, which prints a double from its exact value.
+test_that("numbers are rounded from their exact value, with a tie going to the even digit", {
+  f3 <- c("0.033" = 13 / 400, "0.013" = 0.0125, "0.062" = 0.0625, "0.188" = 0.1875,
+          "2.001" = 2.0005, "0.001" = 0.0005, "1.000" = 0.9995, "-0.000" = -0.0001, "0.000" = 0,
+          "1.000" = 1, "127.001" = 127.0005, "0.333" = 1 / 3)
+  expect_identical(pilotr:::.report_f3(unname(f3)), names(f3))
+  g <- c("123456" = 123456.5, "1.23456e+06" = 1234565, "0.000123457" = 0.0001234565,
+         "1e-05" = 1e-5, "0.0001" = 1e-4, "1e+06" = 999999.5, "0.05" = 0.05, "-0.3" = -0.3,
+         "2.5" = 2.5, "100000" = 1e5, "1e+06" = 1e6, "0" = 0, "123456" = 123455.5,
+         "1.23457e-07" = 1.234565e-7, "3e+22" = 3e22, "0.333333" = 1 / 3, "NaN" = NaN)
+  expect_identical(pilotr:::.report_g(unname(g)), names(g))
+  expect_identical(pilotr:::.solve_num(unname(g)), names(g))
+  report <- power_report(list(n_sims = 400, alpha = 0.05, alternative = "two.sided",
+                              power = 13 / 400, n_significant = 13, true_effect = 0))
+  expect_match(report, "- Power: 0.033 (Monte Carlo standard error 0.009;", fixed = TRUE)
 })

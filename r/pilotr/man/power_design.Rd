@@ -69,7 +69,11 @@ subjects are split into two blocks in level order, and the second level holds \c
 With one subject at a level, the pooled variance rests on the other level alone, and with one at
 each it has no degree of freedom at all.
 
-A specification with no coefficient for the factor's contrast has a true effect of 0, so
+The true effect is the difference between the levels that the coefficients imply. It sums every
+coefficient on a contrast of the factor, and in an interaction with a continuous predictor the
+coefficient is multiplied by the predictor's mean. With \code{group} coded -0.5 and 0.5 and \code{age}
+drawn with a mean of 40, coefficients of -0.2 for \code{group} and 0.01 for \code{group:age} give a true
+effect of 0.2. Without such a coefficient, or when the terms cancel, the true effect is 0, so
 \code{type_s} and \code{type_m} are \code{NaN}.
 
 Power, Type S and Type M are each estimated from a finite number of replicates, so each is
@@ -79,6 +83,10 @@ stays between 0 and 1 and does not shrink to a point when power is 0 or 1. Type 
 rest on the significant replicates alone, often a handful. Type S has a Wilson interval,
 because its standard error is zero whenever no sign is wrong. Type M has its standard error,
 the standard deviation of the exaggeration ratios over the square root of their number.
+
+A rounded response can leave a small group without spread. When neither group has any, the
+t statistic is taken as infinite if the groups differ, and the replicate as not significant if
+they do not.
 
 A directional prediction calls for a one-sided test, which \code{alternative} selects. The estimate
 is the mean of the second level minus that of the first, whose true value is \code{true_effect}.

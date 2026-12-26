@@ -41,8 +41,9 @@ or an interval, which the report states. It applies to a precision result alone.
 }
 \value{
 A character string of class \code{pilotr_report} holding the Markdown, which ends in a
-newline. Printing it shows the text, and \code{cat(report, file = "justification.md")} saves it.
-The same arguments always give the same text.
+newline. Printing it shows the text, and
+\code{writeLines(enc2utf8(report), "justification.md", sep = "", useBytes = TRUE)} saves it as UTF-8
+in every locale. The same arguments always give the same text.
 }
 \description{
 Turns the result of \code{\link[=power_mixed]{power_mixed()}}, \code{\link[=power_design]{power_design()}} or \code{\link[=precision_design]{precision_design()}}, with the
@@ -96,7 +97,7 @@ spec <- build_spec(list(name = "d", seed = 1, design_kind = "between",
 # n_sims is small so the example runs quickly. Use 200 or more for real planning.
 res <- power_design(spec, n_sims = 50)
 spec_file <- tempfile(fileext = ".json")
-writeLines(spec_json(spec), spec_file)
+writeLines(spec_json(spec), spec_file, useBytes = TRUE)
 power_report(res, spec_file = spec_file,
   justification = "Half a standard deviation, the smallest difference worth acting on.")
 }

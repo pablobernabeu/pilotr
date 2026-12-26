@@ -21,7 +21,9 @@ A \link[stats:formula]{stats::formula} object suitable for fitting with \code{lm
 Construct the mixed-model formula (with response \code{.y}, as produced by
 \code{\link[=model_data]{model_data()}}) from the fixed-effect coefficients and random-effects
 structure of a specification. Interaction coefficients written \code{a:b} become
-formula terms \code{a_b}.
+formula terms \code{a_b}. A column whose name is not a syntactic R name, such as
+\code{log-freq} or \code{I(x^2)}, is written in backticks, so that the formula reads the
+column of that name.
 }
 \details{
 The three structures are the usual steps of a rule that simplifies a model when its fit is

@@ -10,7 +10,10 @@ model_data(spec, d)
 \item{spec}{A design specification (path or list). A path is read with \code{\link[=load_spec]{load_spec()}}, which
 validates it.}
 
-\item{d}{A simulated data set, as returned by \code{\link[=simulate_design]{simulate_design()}}.}
+\item{d}{A simulated data set, as returned by \code{\link[=simulate_design]{simulate_design()}}, or read back from a file.
+Labels that \code{read.csv()} turned into numbers or booleans, such as \code{1} for \code{"1"} or \code{"01"},
+are matched to their levels. A column without a single level of its factor draws a warning,
+since the contrast columns are then \code{NA} in every row.}
 }
 \value{
 The data frame \code{d} augmented with the \code{.y} response column and the contrast and

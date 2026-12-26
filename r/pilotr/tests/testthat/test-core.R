@@ -344,6 +344,64 @@ test_that("model_data() analyses both lognormal families on the log scale", {
   expect_equal(model_data(shifted, simulate_design(shifted))$.y, y, tolerance = 1e-9)
 })
 
+test_that("model_data() matches labels that a CSV file gave back as numbers or booleans", {
+  # read.csv() reads labels such as 'T' and 'F' as booleans and '1.0' and '2.0' as numbers, and
+  # pandas also reads 'true' and 'false'. None matched its level, and every contrast column was NA
+  # without a warning. The Python twin's test_autoformula.py holds the same labels.
+  labelled <- function(levels) list(
+    spec_version = "0.3", name = "labels", seed = 4, units = list(subject = list(n = 3)),
+    factors = list(list(name = "f", levels = levels, contrasts = list(u = c(-0.5, 0.5)),
+                        vary_within = "subject")),
+    fixed = list(intercept = 0, coefficients = list(u = 1)),
+    random = stats::setNames(list(), character(0)),
+    response = list(family = "gaussian", name = "y", sigma = 1))
+  path <- tempfile(fileext = ".csv")
+  on.exit(unlink(path))
+  for (levels in list(
+    c("1", "2"), c("0.5", "1"), c("10", "2.5"), c("TRUE", "FALSE"), c("T", "F"), c("TRUE", "F"),
+    c("100000", "0.1"), c("-1", "1e-05"), c("1.0", "2.0"), c("01", "02"), c("1.50", "2.50"),
+    c("+1", "-1"), c("1e3", "1E4"), c(".5", "1."), c(" 1", " 2"), c("inf", "0"),
+    c("0.3333333333333333", "0.6666666666666666"), c("1234567890123456", "1234567890123457"))) {
+    spec <- labelled(levels)
+    utils::write.csv(simulate_design(spec), path, row.names = FALSE)
+    d <- utils::read.csv(path)
+    expect_false(is.character(d$f))
+    expect_identical(expect_no_warning(model_data(spec, d))$u, rep(c(-0.5, 0.5), 3),
+                     info = toString(levels))
+    # A missing label stays missing.
+    d$f[2] <- NA
+    expect_identical(model_data(spec, d)$u, c(-0.5, NA, -0.5, 0.5, -0.5, 0.5))
+  }
+  # A boolean matches in every spelling that R or pandas reads as one.
+  for (levels in list(c("TRUE", "FALSE"), c("True", "False"), c("true", "false"), c("T", "F"),
+                      c("tRUE", "fALSE"))) {
+    spec <- labelled(levels)
+    d <- simulate_design(spec)
+    d$f <- rep(c(TRUE, FALSE), 3)
+    expect_identical(model_data(spec, d)$u, rep(c(-0.5, 0.5), 3), info = toString(levels))
+  }
+  # Where two levels are the same number, the one with the number's own text takes it.
+  spec <- labelled(c("1.0", "1"))
+  d <- simulate_design(spec)
+  d$f <- 1
+  expect_identical(model_data(spec, d)$u, rep(0.5, 6))
+  # A column without a single level draws a warning, and one with some does not.
+  spec <- labelled(c("a", "b"))
+  d <- simulate_design(spec)
+  for (values in list(7, TRUE, "A", NA)) {
+    d$f <- values
+    w <- capture_warnings(u <- model_data(spec, d)$u)
+    expect_identical(w, paste0(
+      "model_data(): no value of the column 'f' is a level of that factor ('a' and 'b'), so its ",
+      "contrast columns are missing in every row. If the data come from a file, read the column as ",
+      "text."))
+    expect_identical(u, rep(NA_real_, 6))
+  }
+  d$f <- c("a", "b", "c", "a", "b", "c")
+  expect_identical(expect_no_warning(model_data(spec, d))$u, rep(c(-0.5, 0.5, NA), 2))
+  expect_no_warning(model_data(spec, d[0, ]))
+})
+
 test_that("model_data() and model_formula() read a specification from its path", {
   # Both documented `spec` as a path or a list, as the other entry points do, and stopped with
   # "subscript out of bounds" on a path. The Python twin's ports read one.
@@ -504,6 +562,34 @@ test_that("a non-positive-definite random-effect covariance is an error", {
                                            `intercept,extra` = 0.95,
                                            `cond,extra` = -0.95)
   expect_error(simulate_design(spec), "not positive definite")
+})
+
+# The messages of this and the next refusal are byte-identical to the Python twin's.
+test_that("correlations that contradict a zero pivot are an error", {
+  cov <- function(ab, ac, bc) matrix(c(1, ab, ac, ab, 1, bc, ac, bc, 1), 3)
+  cols <- c("(intercept)", "c1", "c2")
+  # c1 is the intercept again, so its correlation with c2 has to be the intercept's.
+  expect_error(.cholesky(cov(1, 0.5, -0.5), "subject", cols),
+               paste("factorisation failed at column 'c2' (a remaining covariance of -1 with",
+                     "column 'c1', whose pivot is 0)"), fixed = TRUE)
+  expect_error(.cholesky(cov(1, 0.5, -0.5)), "failed at position 3 (a remaining covariance",
+               fixed = TRUE)
+  L <- .cholesky(cov(1, 0.5, 0.5))
+  expect_equal(L %*% t(L), cov(1, 0.5, 0.5))
+  # A term held at zero varies with nothing, whatever correlation is given for it.
+  expect_identical(.cholesky(matrix(c(0, 0, 0, 1), 2)), matrix(c(0, 0, 0, 1), 2))
+  expect_error(.cholesky(matrix(c(1, 2, 2, 1), 2), "item", cols[1:2]),
+               "factorisation failed at column 'c1' (pivot -3)", fixed = TRUE)
+})
+
+test_that("a singular covariance is accepted in any unit of measurement", {
+  R <- matrix(c(1, 0.8, 0.6, 0.8, 1, 0, 0.6, 0, 1), 3)      # 0.8^2 + 0.6^2 = 1
+  for (sd in c(1e-6, 1, 20, 50, 100, 1e4)) {
+    L <- .cholesky(sd^2 * R)
+    expect_equal(L %*% t(L) / sd^2, R)
+    expect_error(.cholesky(sd^2 * (R + matrix(c(0, 0, 0.001, 0, 0, 0, 0.001, 0, 0), 3))),
+                 "not positive definite")
+  }
 })
 
 # One specification file is run through both engines, so the same mistake has to be reported the
@@ -668,6 +754,17 @@ test_that("a number is written as R source only where every build reads it alike
   # 1.6 units of a 64-bit significand from a midpoint, the least that four places allow.
   for (v in c(10, 0.05, 0.95, 1.01, 0.01, 0.0001, 200.2119, 613.4101, -898.0274))
     expect_identical(pilotr:::.num_literal(v), sprintf("%.15g", v), info = format(v))
+})
+
+test_that("a name written as R source reads back as that name", {
+  # A reserved word was written bare, and a backtick within a name ended it, so the script of
+  # generate_design_analysis() did not parse for a focal effect so named.
+  for (n in c("cond", ".x", "a_b", "cond:age", "if", "TRUE", ".2way", "scale(`x`)", "a\\b")) {
+    x <- eval(parse(text = sprintf("list(%s = 1)", pilotr:::.r_name(n))))
+    expect_identical(names(x), n)
+  }
+  expect_identical(vapply(c("cond", ".x", "a_b"), pilotr:::.r_name, character(1), USE.NAMES = FALSE),
+                   c("cond", ".x", "a_b"))
 })
 
 test_that("a label written to imitate the number tag survives spec_json", {

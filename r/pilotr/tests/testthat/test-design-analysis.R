@@ -172,3 +172,98 @@ test_that("the aggregator combines one run and refuses to pool two", {
   saveRDS(da_row(2)[, 1:11], file.path(dir, "design_analysis_rep0002.rds"))
   expect_error(eval(parse(text = agg), envir = new.env()), "do not share a column set")
 })
+
+# The Bayes factor for the null is a density estimate at zero. When zero lies far from every draw,
+# the estimate is 0 or, from rounding, slightly negative. The script took either for a missing
+# value, so the strongest evidence for an effect was scored 'inconclusive'.
+test_that("a posterior density of zero at the null is the strongest evidence for the effect", {
+  lines <- strsplit(generate_design_analysis(pilotr_example("crossed_mixed_rt"), "cond"),
+                    "\n", fixed = TRUE)[[1]]
+  from <- grep("^  bf_null +<- ", lines)
+  to <- grep('^    else "inconclusive"$', lines)
+  expect_length(c(from, to), 2L)
+  hdi <- grep("^hdi <- function", lines)
+  code <- parse(text = c("{", lines[hdi:(hdi + 7L)], lines[from:to], "}"))
+  decide <- function(ratio, post) {
+    env <- list2env(list(h = list(hypothesis = list(Evid.Ratio = ratio)), post = post,
+                         ci_mass = 0.95, rope = 0.05, bf_threshold = 10, gate_ok = TRUE))
+    eval(code, env)
+    mget(c("bf_null", "bf_effect", "verdict"), envir = env)
+  }
+  clear <- seq(0.4, 0.6, length.out = 200)
+  for (ratio in c(0, -1e-20))
+    expect_identical(decide(ratio, clear),
+                     list(bf_null = 0, bf_effect = Inf, verdict = "supported"))
+  # The other cases are as they were.
+  expect_identical(decide(0.01, clear), list(bf_null = 0.01, bf_effect = 100,
+                                             verdict = "supported"))
+  expect_identical(decide(20, clear / 100)$verdict, "null")
+  expect_identical(decide(0, clear - 0.4)$verdict, "inconclusive")
+  expect_identical(decide(NA_real_, clear), list(bf_null = NA_real_, bf_effect = NA_real_,
+                                                 verdict = "inconclusive"))
+  expect_identical(decide(Inf, clear)$bf_effect, NA_real_)
+})
+
+test_that("a script holds the same letters whatever the locale it is written and run in", {
+  # A C locale wrote 'f<U+00E1>cil' for the level 'f\u00e1cil' without a warning, so the saved
+  # script simulated other labels, and a correct one was misread when it ran in that locale. The
+  # fingerprint of the run then differed too, and such replicates could not be combined.
+  spec <- named_spec()
+  levels <- c("f\u00e1cil \"1\"", "\u0141atwy \\ \U0001F600")
+  spec$factors[[1]]$levels <- levels
+  write <- function(spec) {
+    f <- tempfile(fileext = ".R")
+    on.exit(unlink(f))
+    generate_design_analysis(spec, "cond", file = f)
+    readBin(f, "raw", file.size(f))
+  }
+  bytes <- in_c_locale(write(spec))
+  if (isTRUE(l10n_info()[["UTF-8"]])) expect_identical(bytes, write(spec))
+  # The specification and the fingerprint are read from the script as Rscript would read it.
+  run <- function() {
+    f <- tempfile(fileext = ".R")
+    on.exit(unlink(f))
+    writeBin(bytes, f)
+    code <- parse(f)
+    env <- new.env()
+    for (nm in c("spec", "spec_fingerprint"))
+      eval(Filter(function(e) is.call(e) && identical(e[[1]], quote(`<-`)) &&
+                    identical(e[[2]], as.name(nm)), as.list(code))[[1]], env)
+    list(levels = env$spec$factors[[1]]$levels, fingerprint = env$spec_fingerprint)
+  }
+  in_c <- in_c_locale(run())
+  expect_identical(enc2utf8(unlist(in_c$levels)), enc2utf8(levels))
+  f <- tempfile()
+  con <- file(f, open = "wb")
+  writeLines(spec_json(spec), con, sep = "\n", useBytes = TRUE)
+  close(con)
+  expect_identical(in_c$fingerprint, unname(tools::md5sum(f)))
+  expect_identical(run(), in_c)
+  # The simulation script embeds the specification in the same way.
+  script <- in_c_locale(generate_r_script(spec))
+  expect_identical(script, generate_r_script(spec))
+  embedded <- eval(parse(text = sub("^.*\nspec <- load_spec\\((r\"-*\\(.*\\)-*\")\\)\n.*$", "\\1",
+                                    script)))
+  expect_false(grepl("[^ -~\n]", embedded))
+  expect_identical(load_spec(embedded)$factors[[1]]$levels, levels)
+})
+
+test_that("an accented coefficient is written in full, and the header asks for a UTF-8 locale", {
+  accented <- "condici\u00f3n"
+  spec <- named_spec(accented)
+  key <- paste0(accented, ":freq")
+  script <- in_c_locale(generate_design_analysis(spec, stats::setNames(c(0.1, NA), c(accented, key))))
+  expect_identical(script, generate_design_analysis(spec, stats::setNames(c(0.1, NA),
+                                                                          c(accented, key))))
+  lines <- strsplit(script, "\n", fixed = TRUE)[[1]]
+  expect_true(sprintf("focal      <- c(\"%s\", \"%s\")", accented, key) %in% lines)
+  note <- "# The model holds letters beyond ASCII, so run this script in a UTF-8 locale, for"
+  expect_true(note %in% lines)
+  # A script without such letters is as it was.
+  plain <- strsplit(generate_design_analysis(named_spec(), "cond"), "\n", fixed = TRUE)[[1]]
+  expect_false(note %in% plain)
+  expect_true('  writeLines(pilotr::spec_json(spec), con, sep = "\\n")' %in% plain)
+  expect_true(paste0("spec <- pilotr::load_spec(r\"(\n", spec_json(named_spec()), "\n)\")") ==
+                paste(plain[grep("^spec <- ", plain)[1]:grep('^\\)"\\)$', plain)[1]],
+                      collapse = "\n"))
+})

@@ -337,6 +337,45 @@ def test_the_shipped_beta_example_simulates_the_data_it_always_has():
 
 # One specification file is run through both engines, so the same mistake has to be reported the
 # same way by both. Each message below is byte-identical to the R twin's.
+def test_correlations_that_contradict_a_zero_pivot_are_refused():
+    # The messages are byte-identical to the R twin's, in test-core.R.
+    from pilotr.core import cholesky
+
+    def cov(ab, ac, bc):
+        return [[1.0, ab, ac], [ab, 1.0, bc], [ac, bc, 1.0]]
+
+    cols = ["(intercept)", "c1", "c2"]
+    # c1 is the intercept again, so its correlation with c2 has to be the intercept's.
+    with pytest.raises(ValueError, match=re.escape(
+            "factorisation failed at column 'c2' (a remaining covariance of -1 with "
+            "column 'c1', whose pivot is 0)")):
+        cholesky(cov(1.0, 0.5, -0.5), "subject", cols)
+    with pytest.raises(ValueError, match=re.escape("failed at position 3 (a remaining covariance")):
+        cholesky(cov(1.0, 0.5, -0.5))
+    L = cholesky(cov(1.0, 0.5, 0.5))
+    assert [[sum(L[i][k] * L[j][k] for k in range(3)) for j in range(3)] for i in range(3)] == [
+        [pytest.approx(v) for v in row] for row in cov(1.0, 0.5, 0.5)]
+    # A term held at zero varies with nothing, whatever correlation is given for it.
+    assert cholesky([[0.0, 0.0], [0.0, 1.0]]) == [[0.0, 0.0], [0.0, 1.0]]
+    with pytest.raises(ValueError, match=re.escape("failed at column 'c1' (pivot -3)")):
+        cholesky([[1.0, 2.0], [2.0, 1.0]], "item", cols[:2])
+
+
+def test_a_singular_covariance_is_accepted_in_any_unit_of_measurement():
+    from pilotr.core import cholesky
+    corr = [[1.0, 0.8, 0.6], [0.8, 1.0, 0.0], [0.6, 0.0, 1.0]]  # 0.8^2 + 0.6^2 = 1
+    for sd in (1e-6, 1.0, 20.0, 50.0, 100.0, 1e4):
+        L = cholesky([[sd ** 2 * v for v in row] for row in corr])
+        for i in range(3):
+            for j in range(3):
+                assert sum(L[i][k] * L[j][k] for k in range(3)) / sd ** 2 == pytest.approx(
+                    corr[i][j], abs=1e-8)
+        beyond = [row[:] for row in corr]
+        beyond[0][2] = beyond[2][0] = 0.601
+        with pytest.raises(ValueError, match="not positive definite"):
+            cholesky([[sd ** 2 * v for v in row] for row in beyond])
+
+
 def test_a_whole_version_is_read_the_same_however_it_was_written():
     # R renders the JSON number 1.0 as "1", Python as "1.0". Neither engine may call it malformed.
     for declared in (1.0, 1, "1"):

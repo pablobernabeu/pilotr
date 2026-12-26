@@ -135,37 +135,49 @@ as241 <- function(p) {
 #
 # A pivot of exactly zero is left alone. It is a useful case, and no kind of failure: it is
 # what a slope with a standard deviation of zero produces, which is how a term is held fixed
-# while the rest of the structure is kept intact. The tolerance below absorbs the rounding of
-# an exactly-singular matrix, so a term that is negative only numerically, with no true
-# negativity behind it, is clamped at zero.
+# while the rest of the structure is kept intact. The tolerance below, 1e-8 of the term's own
+# variance, absorbs the rounding of an exactly-singular matrix, so a term that is negative only
+# numerically, with no true negativity behind it, is clamped at zero in any unit of measurement.
+#
+# A column whose pivot is zero has no variance beyond that of the columns before it, so nothing may
+# remain of its covariance with a later column. When something does, the correlations contradict one
+# another, as 1, 0.5 and -0.5 do among three terms, and no later pivot shows it. Up to 1e-6 of the
+# two standard deviations' product is taken for rounding.
 .cholesky <- function(cov, label = NULL, cols = NULL) {
   n <- nrow(cov); L <- matrix(0, n, n)
-  tol <- .Machine$double.eps * n * max(c(diag(cov), 1))
   for (i in 1:n) for (j in 1:i) {
     s <- .dot(L[i, ], L[j, ], j - 1)
     if (i == j) {
       d <- cov[i, i] - s
-      if (d < -tol) .stop_not_pd(label, cols, i, d)
+      if (d < -1e-8 * cov[i, i]) .stop_not_pd(label, cols, i, sprintf("pivot %s", .num_g(d)))
       L[i, j] <- sqrt(max(d, 0))
+    } else if (L[j, j] != 0) {
+      L[i, j] <- (cov[i, j] - s) / L[j, j]
     } else {
-      L[i, j] <- if (L[j, j] != 0) (cov[i, j] - s) / L[j, j] else 0
+      rest <- cov[i, j] - s
+      if (abs(rest) > 1e-6 * sqrt(cov[i, i]) * sqrt(cov[j, j]))
+        .stop_not_pd(label, cols, i, sprintf("a remaining covariance of %s with %s, whose pivot is 0",
+                                             .num_g(rest), .column_at(cols, j)))
     }
   }
   L
 }
 
+# A random-effect column as a message names it, by its position when the names are not known.
+.column_at <- function(cols, i) if (length(cols) >= i) sprintf("column '%s'", cols[i]) else
+  sprintf("position %d", i)
+
 # Reports which grouping factor failed, which random-effect column the factorisation reached,
-# and how negative the pivot was. The offending column is more actionable than the smallest
+# and why, in `reason`. The offending column is more actionable than the smallest
 # eigenvalue of the whole matrix, because it points at the correlations the user has to change,
 # and it costs no extra numerics, so the R and Python ports can report it identically.
-.stop_not_pd <- function(label, cols, i, d) {
-  where <- if (!is.null(cols) && length(cols) >= i) sprintf(" at column '%s'", cols[i]) else
-    sprintf(" at position %d", i)
+.stop_not_pd <- function(label, cols, i, reason) {
   involved <- if (!is.null(cols)) sprintf(" Check the correlations among %s.",
                                           paste(sprintf("'%s'", cols[seq_len(i)]), collapse = ", ")) else ""
   stop(sprintf(
-    "the random-effect covariance for '%s' is not positive definite: the Cholesky factorisation failed%s (pivot %g).%s No random-effect distribution has the requested standard deviations and correlations.",
-    if (is.null(label)) "unknown group" else label, where, d, involved), call. = FALSE)
+    "the random-effect covariance for '%s' is not positive definite: the Cholesky factorisation failed at %s (%s).%s No random-effect distribution has the requested standard deviations and correlations.",
+    if (is.null(label)) "unknown group" else label, .column_at(cols, i), reason, involved),
+    call. = FALSE)
 }
 
 .matvec <- function(L, z) vapply(seq_len(nrow(L)), function(i) .dot(L[i, ], z, length(z)), numeric(1))
@@ -185,8 +197,8 @@ as241 <- function(p) {
 # core.py's twin normalises its "inf" to.
 .stop_poisson_mean <- function(lam) {
   stop(sprintf(
-    "the poisson mean exp(eta) = %g is too large for the inverse-CDF sampler: beyond a mean of about 708.4, exp(-mean) is subnormal and the walk loses accuracy. Lower the poisson intercept or coefficients until the implied mean is at most 708.",
-    lam), call. = FALSE)
+    "the poisson mean exp(eta) = %s is too large for the inverse-CDF sampler: beyond a mean of about 708.4, exp(-mean) is subnormal and the walk loses accuracy. Lower the poisson intercept or coefficients until the implied mean is at most 708.",
+    .num_g(lam)), call. = FALSE)
 }
 
 # Each term is p_k = (p_{k-1} * lam) / k, multiplied before it is divided. spec/SPEC.md fixes
@@ -239,24 +251,24 @@ as241 <- function(p) {
 .BETA_HI <- 1 - .Machine$double.eps / 2
 .BETA_LO <- .Machine$double.xmin * .Machine$double.eps
 
-# Both twins raise these three texts byte for byte. The numbers go through %g in both, and
-# core.py spells a value that is not finite as R does.
+# Both twins raise these three texts byte for byte. The numbers have the six significant digits of
+# %g in both, and core.py spells a value that is not finite as R does.
 .stop_lognormal_overflow <- function(family, eta) {
   stop(sprintf(
-    "the %s response exp(eta + sigma * z) overflows at a linear predictor of %g, so no response can be drawn. Lower the intercept or the coefficients.",
-    family, as.numeric(eta)), call. = FALSE)
+    "the %s response exp(eta + sigma * z) overflows at a linear predictor of %s, so no response can be drawn. Lower the intercept or the coefficients.",
+    family, .num_g(eta)), call. = FALSE)
 }
 
 .stop_beta_shape <- function(eta, phi) {
   stop(sprintf(
-    "the beta mean invlogit(eta) at a linear predictor of %g and precision phi = %g leaves a shape parameter of zero, so no proportion can be drawn. Keep eta between about -745 and 36.7 and phi large enough that mu * phi and (1 - mu) * phi stay positive.",
-    as.numeric(eta), as.numeric(phi)), call. = FALSE)
+    "the beta mean invlogit(eta) at a linear predictor of %s and precision phi = %s leaves a shape parameter of zero, so no proportion can be drawn. Keep eta between about -745 and 36.7 and phi large enough that mu * phi and (1 - mu) * phi stay positive.",
+    .num_g(eta), .num_g(phi)), call. = FALSE)
 }
 
 .stop_beta_underflow <- function(eta, phi) {
   stop(sprintf(
-    "both Gamma variates underflowed to zero at a linear predictor of %g and precision phi = %g, so the proportion is undefined. Raise phi.",
-    as.numeric(eta), as.numeric(phi)), call. = FALSE)
+    "both Gamma variates underflowed to zero at a linear predictor of %s and precision phi = %s, so the proportion is undefined. Raise phi.",
+    .num_g(eta), .num_g(phi)), call. = FALSE)
 }
 
 # exp(w) for the two lognormal families, where w = eta + sigma * z. exp() overflows beyond about

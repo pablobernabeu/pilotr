@@ -38,3 +38,15 @@ test_that("a round that is not a whole number counts as the nearest whole number
   three$response$round <- 3
   expect_identical(simulate_design(s, validate = FALSE)$y, simulate_design(three)$y)
 })
+
+test_that("build_spec() warns of a response that four decimals cannot hold", {
+  p <- list(name = "erp", seed = 1, design_kind = "between", factor_name = "group", lev1 = "a",
+            lev2 = "b", n_subject = 40, intercept = 0, effect = 2e-6, family = "gaussian",
+            resp_name = "volts", sigma = 2e-6)
+  expect_warning(spec <- build_spec(p), "residual standard deviation of 2e-06", fixed = TRUE)
+  expect_true(all(simulate_design(spec)$volts == 0))
+  expect_warning(build_spec(utils::modifyList(p, list(family = "exgaussian", beta = 2e-6))),
+                 "residual standard deviation of 2.82843e-06", fixed = TRUE)
+  expect_no_warning(build_spec(utils::modifyList(p, list(effect = 2, sigma = 2))))
+  expect_no_warning(build_spec(utils::modifyList(p, list(family = "exgaussian", beta = 1))))
+})

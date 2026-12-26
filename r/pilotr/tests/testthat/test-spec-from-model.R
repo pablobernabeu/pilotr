@@ -648,6 +648,587 @@ test_that("factors counterbalanced together draw one warning with their joint mu
   expect_identical(nrow(simulate_design(rec)), nrow(pilot))
 })
 
+test_that("a correlation estimated a rounding error beyond one is read as one", {
+  skip_if_not_installed("lme4")
+  # lme4 computes the correlations of a singular fit by a division, which can return the double
+  # next above 1. validate_spec() refused that value, and with it such a pilot.
+  block <- matrix(c(2500, 500, 500, 100), 2)
+  attr(block, "stddev") <- c("(Intercept)" = 50, condb = 10)
+  for (sign in c(1, -1)) {
+    r <- sign * (1 + .Machine$double.eps)
+    attr(block, "correlation") <- matrix(c(1, r, r, 1), 2)
+    entry <- .random_entry(list(subject = block), "subject", list())
+    expect_identical(entry$correlations, list("intercept,condb" = sign))
+  }
+  # A singular pilot, whose correlation is estimated at 1.0000000000000002 on some platforms.
+  set.seed(12)
+  d <- expand.grid(item = 1:10, cond = factor(c("a", "b")), subject = 1:12)
+  d$rt <- 600 + 30 * (d$cond == "b") +
+    rnorm(12, 0, 50)[d$subject] * (1 + 0.2 * (d$cond == "b")) +
+    rnorm(10, 0, 20)[d$item] + rnorm(240, 0, 100)
+  fit <- suppressMessages(lme4::lmer(rt ~ cond + (1 + cond | subject) + (1 | item), data = d))
+  rec <- suppressMessages(spec_from_model(fit))
+  expect_lte(abs(rec$random$subject$correlations[["intercept,condb"]]), 1)
+  expect_identical(nrow(simulate_design(rec)), nrow(d))
+})
+
+test_that("spec_from_model refuses the prior weights and the offset of a fit", {
+  skip_if_not_installed("lme4")
+  set.seed(1)
+  d <- expand.grid(item = 1:8, subject = 1:10, cond = factor(c("a", "b")))
+  d$rt <- 600 + 30 * (d$cond == "b") + rnorm(10, 0, 50)[d$subject] + rnorm(8, 0, 20)[d$item] +
+    rnorm(160, 0, 100)
+  d$count <- 20
+  d$base <- 500
+  d$none <- 0
+  # Weights of 20 multiply sigma by sqrt(20), which the specification then gave to every simulated
+  # observation, and an offset left the simulated responses short by its value.
+  weighted <- lme4::lmer(rt ~ cond + (1 | subject) + (1 | item), data = d, weights = count)
+  expect_error(spec_from_model(weighted), paste0(
+    "spec_from_model() cannot carry the prior weights of this fit, since a specification has no ",
+    "field for them. Refit the model without weights, on the single observations if each row is ",
+    "a mean of several."), fixed = TRUE)
+  as_term <- lme4::lmer(rt ~ cond + offset(base) + (1 | subject) + (1 | item), data = d)
+  as_argument <- lme4::lmer(rt ~ cond + (1 | subject) + (1 | item), data = d, offset = base)
+  for (fit in list(as_term, as_argument))
+    expect_error(spec_from_model(fit), paste0(
+      "spec_from_model() cannot carry the offset of this fit, since a specification has no field ",
+      "for one. Subtract the offset from the response and refit the model, which gives the same ",
+      "estimates."), fixed = TRUE)
+  # As the message says, subtracting the offset leaves the estimates as they were.
+  d$less <- d$rt - d$base
+  shifted <- lme4::lmer(less ~ cond + (1 | subject) + (1 | item), data = d)
+  expect_equal(lme4::fixef(shifted), lme4::fixef(as_term), tolerance = 1e-6)
+  # Weights of 1 and an offset of 0 change nothing, and neither becomes a predictor.
+  plain <- lme4::lmer(rt ~ cond + (1 | subject) + (1 | item), data = d)
+  same <- lme4::lmer(rt ~ cond + offset(none) + (1 | subject) + (1 | item), data = d,
+                     weights = count / 20)
+  rec <- suppressMessages(spec_from_model(same))
+  expect_null(rec$predictors)
+  expect_equal(rec, suppressMessages(spec_from_model(plain)), tolerance = 1e-6)
+})
+
+test_that("neither the response nor a variable that only groups becomes a design column", {
+  skip_if_not_installed("lme4")
+  set.seed(3)
+  d <- expand.grid(item = 1:12, cond = factor(c("a", "b")), subject = 1:24)
+  d$site <- (d$subject - 1) %/% 6 + 1
+  d$rt <- exp(6 + 0.05 * (d$cond == "b") + rnorm(24, 0, 0.2)[d$subject] +
+                rnorm(12, 0, 0.1)[d$item] + rnorm(576, 0, 0.3))
+  read <- function(formula, data = d)
+    suppressMessages(spec_from_model(lme4::lmer(formula, data = data)))
+  # The model frame holds the transformed response as a column named 'log(rt)', which came back as
+  # a continuous predictor of its own.
+  rec <- read(log(rt) ~ cond + (1 | subject) + (1 | item))
+  expect_null(rec$predictors)
+  expect_identical(rec$response$name, "rt")
+  expect_identical(names(simulate_design(rec)), c("subject", "item", "cond", "rt"))
+
+  # (1 | site/subject) groups by 'site' and 'subject:site', and leaves 'subject' in the model frame,
+  # where it was read as a predictor, or as a factor of 24 levels.
+  for (id in c("subject", "participant")) for (as_id in list(identity, factor)) {
+    p <- d
+    p$subject <- NULL
+    p[[id]] <- as_id(d$subject)
+    rec <- read(stats::reformulate(c("cond", sprintf("(1 | site/%s)", id), "(1 | item)"), "rt"), p)
+    expect_identical(attr(rec, "column_kinds"), c(cond = "factor"))
+    expect_identical(rec$units, list(subject = list(n = 24L), item = list(n = 12L)))
+    expect_identical(names(rec$random), c("subject", "item", "site"))
+    expect_identical(rec$random$site[c("over", "n")], list(over = "subject", n = 4L))
+    expect_identical(names(simulate_design(rec)), c("subject", "item", "site", "cond", "rt"))
+  }
+  # A variable that groups and is a fixed effect too stays in the design.
+  d$site <- factor(d$site)
+  rec <- read(rt ~ site + cond + (1 | site:subject) + (1 | item))
+  expect_identical(attr(rec, "column_kinds"), c(site = "factor", cond = "factor"))
+  expect_identical(rec$factors[[1]]$between, "subject")
+})
+
+test_that("a grouping factor named item stays the items when it has the most levels", {
+  skip_if_not_installed("lme4")
+  # 30 items and 8 participants. The largest factor was taken as the subjects, which exchanged the
+  # two units, so that n_subject set the number of items.
+  set.seed(1)
+  d <- expand.grid(item = 1:30, cond = factor(c("a", "b")), participant = 1:8)
+  d$rt <- 600 + rnorm(8, 0, 50)[d$participant] + rnorm(30, 0, 20)[d$item] + rnorm(480, 0, 80)
+  fit <- lme4::lmer(rt ~ cond + (1 | participant) + (1 | item), data = d)
+  rec <- suppressMessages(spec_from_model(fit, n_subject = 60))
+  expect_identical(rec$units, list(subject = list(n = 60L), item = list(n = 30L)))
+  expect_identical(attr(rec, "group_mapping"), c(participant = "subject", item = "item"))
+  # A model whose other grouping factor sorts the items has no subjects, and its items take their
+  # place, as they did.
+  d$category <- (d$item - 1) %/% 6 + 1
+  fit <- suppressMessages(lme4::lmer(rt ~ cond + (1 | item) + (1 | category), data = d))
+  rec <- suppressMessages(spec_from_model(fit))
+  expect_identical(attr(rec, "group_mapping"), c(item = "subject", category = "category"))
+  expect_identical(rec$random$category[c("over", "n")], list(over = "subject", n = 5L))
+})
+
+test_that("nested grouping factors keep the units that they name", {
+  skip_if_not_installed("lme4")
+  # 24 items and 10 subjects, whose largest nested factor, 'item:set', was taken as the subjects.
+  # n_subject then set the number of items, and the two standard deviations were exchanged.
+  set.seed(4)
+  d <- expand.grid(item = 1:24, cond = factor(c("a", "b")), subject = 1:10)
+  d$site <- (d$subject - 1) %/% 5 + 1
+  d$set <- (d$item - 1) %/% 6 + 1
+  d$rt <- 600 + 30 * (d$cond == "b") + rnorm(10, 0, 50)[d$subject] + rnorm(24, 0, 20)[d$item] +
+    rnorm(480, 0, 80)
+  d$participant <- d$subject
+  d$stim <- d$item
+  read <- function(...)
+    suppressMessages(spec_from_model(suppressWarnings(
+      lme4::lmer(stats::reformulate(c("cond", ...), "rt"), data = d)), n_subject = 60))
+  plain <- read("(1 | subject)", "(1 | item)")
+  units <- list(subject = list(n = 60L), item = list(n = 24L))
+  both <- read("(1 | site/subject)", "(1 | set/item)")
+  expect_identical(both$units, units)
+  expect_identical(attr(both, "group_mapping"),
+                   c("subject:site" = "subject", "item:set" = "item", set = "set", site = "site"))
+  expect_identical(both$random$set[c("over", "n")], list(over = "item", n = 4L))
+  expect_identical(both$random$site[c("over", "n")], list(over = "subject", n = 2L))
+  sds <- function(rec) c(rec$random$subject$intercept_sd, rec$random$item$intercept_sd)
+  expect_gt(sds(both)[1], sds(both)[2])
+  # The nested factors alone name the units too, in any order of their variables, and so does one of
+  # them beside a factor of another name.
+  for (terms in list(c("(1 | site:subject)", "(1 | set:item)"),
+                     c("(1 | subject:site)", "(1 | stim)"),
+                     c("(1 | participant)", "(1 | item:set)"))) {
+    rec <- read(terms)
+    expect_identical(rec$units, units)
+    expect_equal(sds(rec), sds(plain), tolerance = 0.01)
+  }
+  # Of two factors that hold the name, the one with the fewest groups holds whole subjects.
+  d$half <- d$stim %% 2
+  expect_error(read("(1 | site/subject)", "(1 | subject:half)", "(1 | stim)"),
+               "cannot carry the random effects of 'subject:half', whose groups hold neither",
+               fixed = TRUE)
+  # Participants who each met one item are nested in the items, and stay the subjects.
+  one <- d[d$item == d$subject, ]
+  one <- rbind(one, one)
+  one$participant <- rep(1:20, each = 2)[seq_len(nrow(one))]
+  one$item <- (one$participant - 1) %/% 4 + 1
+  one$rt <- one$rt + rnorm(5, 0, 90)[one$item] + rnorm(20, 0, 90)[one$participant]
+  rec <- suppressMessages(spec_from_model(suppressWarnings(
+    lme4::lmer(rt ~ cond + (1 | participant) + (1 | item), data = one))))
+  expect_identical(attr(rec, "group_mapping"), c(participant = "subject", item = "item"))
+  # Written as one nested term, the participants' factor holds the name of the items. It was left
+  # out of the candidates, so the items became the subjects and the participants were refused.
+  nested <- function(...) attr(suppressMessages(spec_from_model(suppressWarnings(
+    lme4::lmer(stats::reformulate(c("cond", ...), "rt"), data = one)))), "group_mapping")
+  units <- c("participant:item" = "subject", item = "item")
+  expect_identical(nested("(1 | item/participant)"), units)
+  expect_identical(nested("(1 | item) + (1 | participant:item)"), units)
+  # A factor that sorts these participants and crosses the items is no candidate, since it would
+  # leave the participants divided.
+  one$day <- (one$participant - 1) %% 4 + 1
+  expect_identical(nested("(1 | item/participant)", "(1 | day)"), c(units, day = "day"))
+  expect_identical(nested("(1 | participant)", "(1 | item)", "(1 | day)"),
+                   c(participant = "subject", item = "item", day = "day"))
+  # A factor within the items does not displace participants who cross them.
+  d$version <- 2 * d$item + (d$subject <= 5)
+  expect_error(read("(1 | participant)", "(1 | item)", "(1 | version)"),
+               "cannot carry the random effects of 'version', whose groups hold neither",
+               fixed = TRUE)
+})
+
+test_that("the variables of a nested grouping factor are read however lme4 writes it", {
+  expect_identical(.group_parts("subject"), "subject")
+  expect_identical(.group_parts("subject:site"), c("subject", "site"))
+  # Parentheses round the outer factors, and backticks round a name that is not syntactic.
+  expect_identical(.group_parts("subject:(class:school)"), c("subject", "class", "school"))
+  expect_identical(.group_parts("`subject id`:cond"), c("subject id", "cond"))
+  expect_identical(.group_parts("a-b"), "a-b")
+  # With such a name, the interaction was taken as the subjects.
+  skip_if_not_installed("lme4")
+  set.seed(4)
+  d <- expand.grid(trial = 1:6, cond = factor(c("a", "b")), subject = 1:12)
+  d$rt <- 600 + rnorm(12, 0, 50)[d$subject] +
+    rnorm(24, 0, 60)[(d$subject - 1) * 2 + as.integer(d$cond)] + rnorm(144, 0, 80)
+  d[["subject id"]] <- d$subject
+  fit <- lme4::lmer(rt ~ cond + (1 | `subject id`) + (1 | `subject id`:cond), data = d)
+  expect_error(spec_from_model(fit), paste0(
+    "cannot carry the random effects of '`subject id`:cond', whose groups do not hold whole ",
+    "subjects, since a specification has no field for them. Refit the model with a random slope ",
+    "in place of this term, (1 + cond | `subject id`)."), fixed = TRUE)
+})
+
+test_that("spec_from_model warns when each unit it takes is split by a design variable", {
+  skip_if_not_installed("lme4")
+  set.seed(4)
+  d <- expand.grid(item = 1:10, cond = factor(c("a", "b")), subject = 1:12)
+  d$rt <- 600 + 30 * (d$cond == "b") + rnorm(12, 0, 50)[d$subject] + rnorm(10, 0, 40)[d$item] +
+    rnorm(240, 0, 80)
+  fit <- function(..., data = d) suppressMessages(
+    lme4::lmer(stats::reformulate(c("cond", ...), "rt"), data = data))
+  # Without (1 | subject) beside it, the term gives the subjects, so that 12 of them came back as 24
+  # and their condition as one between subjects, without a word.
+  said <- function(n, group, unit, id, k) paste0(
+    "spec_from_model() took the ", n, " groups of '", group, "' as the ", unit, "s, so 'cond' ",
+    "varies between ", unit, "s in the returned specification. The same values of '", id,
+    "' occur with several values of 'cond'. If they are the same ", unit, "s, the pilot had ", k,
+    " ", unit, "s, and 'cond' varied within them. The model then needs the random slope (1 + cond | ",
+    id, ") in place of this term. If the numbering starts again with each value of 'cond', the ",
+    "reading is right, and ", unit, "s numbered without repeats avoid this warning.")
+  w <- capture_warnings(rec <- suppressMessages(
+    spec_from_model(fit("(1 | subject:cond)", "(1 | item)"))))
+  expect_identical(w, said(24, "subject:cond", "subject", "subject", 12))
+  expect_identical(rec$units$subject$n, 24L)
+  expect_identical(rec$factors[[1]]$between, "subject")
+  w <- capture_warnings(rec <- suppressMessages(
+    spec_from_model(fit("(1 | subject)", "(1 | cond:item)"))))
+  expect_identical(w, said(20, "cond:item", "item", "item", 10))
+  expect_identical(rec$factors[[1]]$between, "item")
+  # The number that restarts in each group reads right, and so does one without repeats, which draws
+  # no warning.
+  between <- d[(d$subject <= 6) == (d$cond == "a"), ]
+  between$sid <- (between$subject - 1) %% 6 + 1
+  w <- capture_warnings(rec <- suppressMessages(
+    spec_from_model(fit("(1 | cond:sid)", "(1 | item)", data = between))))
+  expect_identical(w, said(12, "cond:sid", "subject", "sid", 6))
+  expect_identical(rec$units$subject$n, 12L)
+  expect_no_warning(rec <- suppressMessages(
+    spec_from_model(fit("(1 | cond:subject)", "(1 | item)", data = between))))
+  expect_identical(rec$units$subject$n, 12L)
+  # A condition between subjects leaves the placement out of the warning on the items.
+  w <- capture_warnings(suppressMessages(
+    spec_from_model(fit("(1 | subject)", "(1 | item:cond)", data = between))))
+  expect_match(w, "took the 20 groups of 'item:cond' as the items. The same values", fixed = TRUE)
+})
+
+test_that("a condition that the fixed effects hold under another name is found in the data", {
+  skip_if_not_installed("lme4")
+  # model_data() gives the condition `cond` a contrast column `effect`, which is what the fixed
+  # effects hold, while the grouping factor can hold `cond` itself.
+  set.seed(4)
+  d <- expand.grid(item = 1:10, cond = factor(c("a", "b")), subject = 1:12)
+  d$effect <- ifelse(d$cond == "b", 0.5, -0.5)
+  d$age <- 20 + d$subject
+  d$rt <- 600 + 30 * d$effect + rnorm(12, 0, 50)[d$subject] + rnorm(10, 0, 40)[d$item] +
+    rnorm(24, 0, 60)[(d$subject - 1) * 2 + as.integer(d$cond)] + rnorm(240, 0, 80)
+  d$participant <- d$subject
+  read <- function(...) suppressMessages(spec_from_model(suppressWarnings(
+    lme4::lmer(stats::reformulate(c(...), "rt"), data = d))))
+  for (x in c("effect", "factor(cond)", "scale(effect)", "(cond == \"b\")")) {
+    w <- capture_warnings(rec <- read(x, "age", "(1 | subject:cond)", "(1 | item)"))
+    expect_length(w, 1L)
+    column <- sub("^[(](.*)[)]$", "\\1", x)
+    expect_match(w, paste0("24 groups of 'subject:cond' as the subjects, so '", column, "' varies"),
+                 fixed = TRUE)
+    expect_match(w, paste0("the random slope (1 + ", x, " | subject) in place"), fixed = TRUE)
+    # Beside a term for the subjects, the message proposes the slope that a formula can hold.
+    for (id in c("subject", "participant"))
+      expect_error(read(x, sprintf("(1 | %s)", id), sprintf("(1 | %s:cond)", id), "(1 | item)"),
+                   sprintf("in place of this term, (1 + %s | %s).", x, id), fixed = TRUE)
+  }
+  # Two contrast columns of a condition of three levels stand for it together.
+  d3 <- expand.grid(item = 1:9, cond = factor(c("a", "b", "c")), subject = 1:12)
+  d3$c1 <- c(-1, 1, 0)[d3$cond]
+  d3$c2 <- c(-1, 0, 1)[d3$cond]
+  d3$rt <- 600 + rnorm(12, 0, 50)[d3$subject] + rnorm(36, 0, 60)[interaction(d3$cond, d3$subject)] +
+    rnorm(324, 0, 80)
+  fit <- lme4::lmer(rt ~ c1 + c2 + (1 | subject) + (1 | subject:cond), data = d3)
+  expect_error(spec_from_model(fit), "in place of this term, (1 + c1 + c2 | subject).",
+               fixed = TRUE)
+  # The slope of two crossed contrasts holds the variation of four cells only with their
+  # interaction, whose standard error would otherwise be a third of what it is.
+  d4 <- expand.grid(trial = 1:6, cell = factor(1:4), subject = 1:15)
+  d4$a <- c(-0.5, 0.5, -0.5, 0.5)[d4$cell]
+  d4$b <- c(-0.5, -0.5, 0.5, 0.5)[d4$cell]
+  d4$rt <- 600 + rnorm(15, 0, 50)[d4$subject] + rnorm(60, 0, 60)[interaction(d4$cell, d4$subject)] +
+    rnorm(360, 0, 80)
+  fit <- lme4::lmer(rt ~ a * b + (1 | subject) + (1 | subject:cell), data = d4)
+  expect_error(spec_from_model(fit), "in place of this term, (1 + a * b | subject).", fixed = TRUE)
+  se <- function(m) sqrt(diag(as.matrix(stats::vcov(m))))[["a:b"]]
+  expect_equal(se(suppressMessages(suppressWarnings(
+    lme4::lmer(rt ~ a * b + (1 + a * b | subject), data = d4)))), se(fit), tolerance = 0.1)
+  # A trend does not hold the variation between sessions, so these are not a condition. Under the
+  # name that the trend has, the slope is that of the sessions as a factor.
+  s5 <- expand.grid(item = 1:6, session = 1:5, participant = 1:8)
+  s5$time <- s5$session * 1.5
+  s5$rt <- 600 + 5 * s5$time + rnorm(8, 0, 50)[s5$participant] + rnorm(6, 0, 40)[s5$item] +
+    rnorm(40, 0, 60)[(s5$participant - 1) * 5 + s5$session] + rnorm(240, 0, 60)
+  rec <- suppressMessages(spec_from_model(
+    lme4::lmer(rt ~ time + (1 | participant/session) + (1 | item), data = s5)))
+  expect_identical(attr(rec, "group_mapping"), c("session:participant" = "subject", item = "item",
+                                                 participant = "participant"))
+  fit <- lme4::lmer(rt ~ session + (1 | participant) + (1 | participant:session), data = s5)
+  expect_error(spec_from_model(fit), "in place of this term, (1 + factor(session) | participant).",
+               fixed = TRUE)
+  # A site groups the subjects, also when each site had one level of the condition.
+  s <- d[(d$subject <= 6) == (d$cond == "a"), ]
+  s$site <- as.integer(s$cond)
+  s$sid <- (s$subject - 1) %% 6 + 1
+  fit <- suppressWarnings(suppressMessages(
+    lme4::lmer(rt ~ effect + (1 | site/sid) + (1 | item), data = s)))
+  expect_no_warning(rec <- suppressMessages(spec_from_model(fit)))
+  expect_identical(rec$units$subject$n, 12L)
+})
+
+test_that("spec_from_model refuses a grouping factor that divides both units", {
+  skip_if_not_installed("lme4")
+  set.seed(4)
+  d <- expand.grid(item = 1:15, cond = factor(c("a", "b")), subject = 1:24)
+  d$rt <- 600 + 30 * (d$cond == "b") +
+    rnorm(48, 0, 60)[(d$subject - 1) * 2 + as.integer(d$cond)] +
+    rnorm(15, 0, 20)[d$item] + rnorm(720, 0, 80)
+  d$participant <- d$subject
+  d$stim <- d$item
+  fit <- function(...) suppressMessages(
+    lme4::lmer(stats::reformulate(c("cond", ...), "rt"), data = d))
+  said <- function(term, slope = NULL) paste0(
+    "spec_from_model() cannot carry the random effects of '", term, "', whose groups hold neither ",
+    "whole subjects nor whole items, since a specification has no field for them. Refit the model ",
+    if (is.null(slope)) "without this term."
+    else paste0("with a random slope in place of this term, ", slope, "."))
+  # The term gives each subject an effect of its own in each condition. It was recorded as grouping
+  # subjects, which gave each subject one draw for both conditions, so the data lacked the variation
+  # of the effect between subjects and power was overstated.
+  crossed <- fit("(1 | subject)", "(1 | subject:cond)", "(1 | item)")
+  expect_error(spec_from_model(crossed), said("subject:cond", "(1 + cond | subject)"),
+               fixed = TRUE)
+  expect_error(spec_from_model(fit("(1 | subject)", "(1 | item)", "(1 | cond:item)")),
+               said("cond:item", "(1 + cond | item)"), fixed = TRUE)
+  # With other names, the largest grouping factor, 'cond:participant', was taken as 48 subjects.
+  expect_error(spec_from_model(fit("(1 | participant)", "(1 | cond:participant)", "(1 | stim)")),
+               said("cond:participant", "(1 + cond | participant)"), fixed = TRUE)
+  expect_error(spec_from_model(fit("(1 | participant)", "(1 | stim)", "(1 | stim:cond)")),
+               said("stim:cond", "(1 + cond | stim)"), fixed = TRUE)
+  # Subjects or items that a nested factor gives take the slope over that factor.
+  d$site <- (d$subject - 1) %/% 6 + 1
+  d$set <- (d$item - 1) %/% 5 + 1
+  nested <- function(...) tryCatch(suppressWarnings(suppressMessages(spec_from_model(fit(...)))),
+                                   error = conditionMessage)
+  expect_identical(nested("(1 | site/subject)", "(1 | subject:cond)", "(1 | item)"),
+                   said("subject:cond", "(1 + cond | subject:site)"))
+  expect_identical(nested("(1 | subject)", "(1 | set/item)", "(1 | item:cond)"),
+                   said("item:cond", "(1 + cond | item:set)"))
+  # Numbers that restart in each site name other subjects, so no slope holds the variation.
+  d$sid <- (d$subject - 1) %% 6 + 1
+  expect_identical(nested("(1 | site/sid)", "(1 | sid:cond)", "(1 | item)"), said("sid:cond"))
+  # No slope stands in for a term that holds both units.
+  expect_error(spec_from_model(fit("(1 | subject)", "(1 | item)", "(1 | subject:item)")),
+               said("subject:item"), fixed = TRUE)
+  expect_error(spec_from_model(fit("(1 | participant)", "(1 | stim)", "(1 | participant:stim)")),
+               said("participant:stim"), fixed = TRUE)
+  # Without items, the message speaks of subjects only.
+  expect_error(spec_from_model(fit("(1 | subject)", "(1 | subject:cond)")),
+               "'subject:cond', whose groups do not hold whole subjects, since", fixed = TRUE)
+
+  # The model that the message proposes keeps the standard error of the effect, which follows from
+  # the returned specification.
+  slope <- fit("(1 + cond | subject)", "(1 | item)")
+  rec <- suppressMessages(spec_from_model(slope))
+  se <- sqrt(rec$random$subject$slopes$condb^2 / 24 + 2 * rec$response$sigma^2 / (24 * 15))
+  expect_equal(se, sqrt(stats::vcov(crossed)["condb", "condb"]), tolerance = 0.01)
+})
+
+test_that("spec_from_model reads the contrasts that the model was fitted with", {
+  skip_if_not_installed("lme4")
+  set.seed(1)
+  d <- expand.grid(item = 1:8, subject = 1:12, primed = factor(0:1),
+                   size = factor(c("s", "m", "l")))
+  d$rt <- 600 - 40 * (d$primed == 1) + 25 * (d$size == "l") + rnorm(12, 0, 50)[d$subject] +
+    rnorm(8, 0, 20)[d$item] + rnorm(576, 0, 100)
+  d$word <- as.character(d$size)
+  # The mean of each level of the one factor in the specification, and the model's own.
+  spec_means <- function(rec) {
+    f <- rec$factors[[1]]
+    by_column <- lapply(names(f$contrasts),
+                        function(k) rec$fixed$coefficients[[k]] * f$contrasts[[k]])
+    stats::setNames(rec$fixed$intercept + Reduce(`+`, by_column), f$levels)
+  }
+  model_means <- function(fit) {
+    x <- stats::model.frame(fit)[[2]]
+    vapply(split(stats::predict(fit, re.form = NA), x), `[[`, 0, 1L)
+  }
+  same_means <- function(fit) {
+    rec <- suppressMessages(spec_from_model(fit))
+    expect_equal(spec_means(rec), model_means(fit), tolerance = 1e-10)
+    rec
+  }
+  # With the levels 0 and 1, the column 'primed1' of sum coding was read with treatment coding,
+  # which halved the effect and turned its sign round. Other levels stopped the call.
+  two <- d[d$size == "s", ]
+  rec <- same_means(lme4::lmer(rt ~ primed + (1 | subject) + (1 | item), data = two,
+                               contrasts = list(primed = "contr.sum")))
+  expect_identical(rec$factors[[1]]$contrasts, list(primed1 = c(1, -1)))
+  three <- d[d$primed == 0, ]
+  same_means(lme4::lmer(rt ~ word + (1 | subject) + (1 | item), data = three,
+                        contrasts = list(word = stats::contr.helmert)))
+  # The option may be set for the fit alone.
+  old <- options(contrasts = c("contr.sum", "contr.poly"))
+  summed <- tryCatch(suppressMessages(lme4::lmer(rt ~ primed + (1 + primed | subject), data = two)),
+                     finally = options(old))
+  rec <- same_means(summed)
+  expect_identical(names(rec$random$subject$slopes), "primed1")
+  # A matrix with fewer columns than the factor has degrees of freedom, whether it comes with the
+  # argument or with the column.
+  one <- matrix(c(-1, 0, 1) / 2, 3, dimnames = list(NULL, ".trend"))
+  f <- rt ~ size + (1 | subject) + (1 | item)
+  by_argument <- same_means(lme4::lmer(f, data = three, contrasts = list(size = one)))
+  stats::contrasts(three$size, 1) <- one
+  by_column <- same_means(lme4::lmer(f, data = three))
+  expect_identical(by_argument$factors[[1]]$contrasts, list(size.trend = c(-0.5, 0, 0.5)))
+  expect_equal(by_argument, by_column)
+})
+
+test_that("spec_from_model refuses a coding that the random slope does not share", {
+  skip_if_not_installed("lme4")
+  set.seed(2)
+  d <- expand.grid(item = 1:8, subject = 1:12, primed = factor(0:1))
+  d$rt <- 600 - 40 * (d$primed == 1) + rnorm(12, 0, 50)[d$subject] +
+    rnorm(12, 0, 60)[d$subject] * (d$primed == 1) + rnorm(192, 0, 100)
+  # lme4 applies the `contrasts` argument to the fixed effects only. The slope 'primed1' then
+  # belongs to a column of 0 and 1, and the effect 'primed1' to one of 1 and -1.
+  f <- rt ~ primed + (1 + primed | subject)
+  fit <- suppressMessages(lme4::lmer(f, data = d, contrasts = list(primed = "contr.sum")))
+  expect_error(suppressMessages(spec_from_model(fit)), paste0(
+    "spec_from_model() cannot carry the coding of 'primed'. The `contrasts` argument gave it to ",
+    "the fixed effects only, and the random slope of 'primed' kept the coding of the data column. ",
+    "Set the coding on the column, which has to be a factor, as in contrasts(data$primed) <- ",
+    "\"contr.sum\", and refit the model without the argument."), fixed = TRUE)
+  own <- matrix(c(-0.5, 0.5), 2)
+  fit <- suppressMessages(lme4::lmer(f, data = d, contrasts = list(primed = own)))
+  expect_error(suppressMessages(spec_from_model(fit)),
+               "contrasts(data$primed) <- m for a matrix m, and refit", fixed = TRUE)
+  # An argument for another factor leaves this one alone, whose coding came from the option in both
+  # parts. The option is back at its default when the fit is read.
+  d$size <- factor(ifelse(d$item > 4, "l", "s"))
+  old <- options(contrasts = c("contr.sum", "contr.poly"))
+  fit <- tryCatch(suppressMessages(
+    lme4::lmer(rt ~ primed + size + (1 + primed | subject), data = d,
+               contrasts = list(size = "contr.treatment"))), finally = options(old))
+  rec <- suppressMessages(spec_from_model(fit))
+  expect_identical(lapply(rec$factors, `[[`, "contrasts"),
+                   list(list(primed1 = c(1, -1)), list(sizes = c(0, 1))))
+  # An argument that can no longer be evaluated may have named the factor, so the call still stops.
+  local({
+    coding <- list(primed = "contr.sum")
+    fit <<- suppressMessages(lme4::lmer(f, data = d, contrasts = coding))
+  })
+  expect_error(suppressMessages(spec_from_model(fit)), "cannot carry the coding of 'primed'",
+               fixed = TRUE)
+  # The same coding given twice is no obstacle.
+  fit <- suppressMessages(lme4::lmer(f, data = d, contrasts = list(primed = "contr.treatment")))
+  rec <- suppressMessages(spec_from_model(fit))
+  expect_identical(rec$factors[[1]]$contrasts, list(primed1 = c(0, 1)))
+  # Set on the column as the message says, the coding serves both parts, and the specification gives
+  # the standard error of the effect, here half the difference between the conditions.
+  stats::contrasts(d$primed) <- "contr.sum"
+  fit <- suppressMessages(lme4::lmer(f, data = d))
+  rec <- suppressMessages(spec_from_model(fit))
+  expect_identical(rec$factors[[1]]$contrasts, list(primed1 = c(1, -1)))
+  se <- sqrt(rec$random$subject$slopes$primed1^2 / 12 + rec$response$sigma^2 / 192)
+  expect_equal(se, sqrt(stats::vcov(fit)["primed1", "primed1"]), tolerance = 1e-3)
+})
+
+test_that("spec_from_model carries the repeated trials of a pilot without random items", {
+  skip_if_not_installed("lme4")
+  set.seed(5)
+  d <- expand.grid(trial = 1:20, cond = c("a", "b"), subject = 1:12)
+  d$grp <- factor(d$subject %% 2)
+  d$x <- rnorm(480)
+  d$y <- 500 + 30 * (d$cond == "b") + rnorm(12, 0, 50)[d$subject] + 5 * d$x + rnorm(480, 0, 100)
+  fit <- function(formula, data = d) suppressMessages(lme4::lmer(formula, data = data))
+  # The specification held one trial per subject and condition, 24 rows for the pilot's 480, so the
+  # power computed from it was far too low.
+  out <- sfm_said(spec_from_model(fit(y ~ cond + (1 | subject))))
+  rec <- out$value
+  expect_identical(rec$units, list(subject = list(n = 12L), item = list(n = 20L)))
+  expect_identical(rec$factors[[1]]$vary_within, c("subject", "item"))
+  expect_identical(names(rec$random), "subject")
+  expect_true(any(out$said == paste0(
+    "spec_from_model() found about 40 observations per subject, so units.item carries 20 trials ",
+    "for each of the 2 cells of the within factors. The pilot's model has no random effects of ",
+    "items, and neither have these trials.")))
+  sim <- expect_no_warning(simulate_design(rec))
+  expect_identical(nrow(sim), nrow(d))
+  expect_true(all(table(sim$subject, sim$cond) == 20L))
+  expect_identical(deparse1(model_formula(rec)), ".y ~ condb + (1 | subject)")
+  # Without a within factor, the trials are those of a subject. A predictor measured on every trial
+  # takes a new value on each.
+  out <- sfm_said(spec_from_model(fit(y ~ x + grp + (1 | subject)), n_subject = 30))
+  expect_true(any(grepl("subject, so units.item carries 40 trials for each. The pilot's",
+                        out$said, fixed = TRUE)))
+  expect_identical(out$value$units$item$n, 40L)
+  sim <- simulate_design(out$value)
+  expect_identical(nrow(sim), 30L * 40L)
+  expect_identical(anyDuplicated(sim$x), 0L)
+  # Cells of unequal size, as when one condition is rare, keep the pilot's number of observations.
+  rare <- d[d$cond == "a" | d$trial <= 4, ]
+  out <- sfm_said(spec_from_model(fit(y ~ cond + (1 | subject), rare)))
+  expect_identical(nrow(simulate_design(out$value)), nrow(rare))
+  expect_true(any(grepl(paste0("within factors, as many in each, where the pilot's cells held ",
+                               "from 4 to 20. The pilot's model"), out$said, fixed = TRUE)))
+  # The trials are not items of the pilot, so n_item does not set their number.
+  expect_error(spec_from_model(fit(y ~ cond + (1 | subject)), n_item = 40),
+               "no second crossed grouping factor to treat as items", fixed = TRUE)
+})
+
+test_that("spec_from_model warns about the repeated trials it cannot carry", {
+  skip_if_not_installed("lme4")
+  set.seed(6)
+  d <- expand.grid(rep = 1:4, item = 1:8, cond = factor(c("a", "b")), subject = 1:10)
+  d$y <- 500 + 30 * (d$cond == "b") + rnorm(10, 0, 50)[d$subject] + rnorm(8, 0, 30)[d$item] +
+    rnorm(640, 0, 100)
+  fit <- function(formula, data = d) suppressMessages(lme4::lmer(formula, data = data))
+  f <- y ~ cond + (1 | subject) + (1 | item)
+  average <- paste0(" To plan the pilot's observations, average those of each cell in its data, ",
+                    "so that each row holds a mean, and refit the model.")
+  w <- capture_warnings(rec <- suppressMessages(spec_from_model(fit(f))))
+  expect_identical(w, paste0(
+    "spec_from_model(): the pilot holds several observations per cell of its design (640 ",
+    "observations in 160 cells), but the returned specification simulates one, so the power ",
+    "computed from it is too low. A specification has no field for repeated trials of an item.",
+    average))
+  expect_identical(nrow(simulate_design(rec)), 160L)
+  # Averaged as the warning says, the pilot keeps its precision, and nothing is left out.
+  means <- stats::aggregate(y ~ cond + item + subject, data = d, FUN = mean)
+  expect_no_warning(rec <- suppressMessages(spec_from_model(fit(f, means))))
+  expect_identical(nrow(simulate_design(rec)), nrow(means))
+  se <- function(fit) sqrt(stats::vcov(fit)["condb", "condb"])
+  expect_equal(se(fit(f, means)), se(fit(f)), tolerance = 0.15)
+  # A pilot with excluded rows has fewer observations than the specification simulates, so a row or
+  # two entered twice take nothing from its power.
+  some <- means[sort(sample(160, 120)), ]
+  some <- rbind(some, some[1:2, ])
+  expect_no_warning(rec <- suppressMessages(spec_from_model(fit(f, some))))
+  expect_identical(nrow(simulate_design(rec)), 160L)
+  # Every cell of half the subjects' items, each four times, is more than it simulates.
+  expect_warning(suppressMessages(spec_from_model(fit(f, d[(d$item + d$subject) %% 2 == 0, ]))),
+                 "(320 observations in 80 cells)", fixed = TRUE)
+  # Averaging would lose a predictor that changes within a cell, but not one with a value per cell.
+  f <- y ~ cond + x + (1 | subject) + (1 | item)
+  d$x <- rnorm(640)
+  w <- capture_warnings(suppressMessages(spec_from_model(fit(f))))
+  expect_match(w, "too low. A specification has no field for repeated trials of an item.$")
+  d$x <- rep(rnorm(160), each = 4)
+  w <- capture_warnings(suppressMessages(spec_from_model(fit(f))))
+  expect_match(w, average, fixed = TRUE)
+
+  # Without random items, the trials take the unit 'item', unless the model has a term of that name.
+  w <- capture_warnings(rec <- suppressMessages(
+    spec_from_model(fit(y ~ cond + item + (1 | subject)))))
+  expect_match(w, paste0(
+    "(640 observations in 20 cells), but the returned specification simulates one, so the power ",
+    "computed from it is too low. A specification holds repeated trials as units named 'item', a ",
+    "name that the pilot's model uses already. To plan them, rename 'item' in the pilot's data, ",
+    "refit the model and call spec_from_model() again."), fixed = TRUE)
+  expect_null(rec$units$item)
+  d$position <- d$item
+  expect_no_warning(rec <- suppressMessages(
+    spec_from_model(fit(y ~ cond + position + (1 | subject)))))
+  expect_identical(rec$units$item$n, 32L)
+  # Too few repeated rows to make two trials per cell draw the warning too.
+  few <- means[c(seq_len(nrow(means)), 1:8), ]
+  few <- few[few$item == 1, ]
+  w <- capture_warnings(rec <- suppressMessages(
+    spec_from_model(fit(y ~ cond + (1 | subject), few))))
+  expect_match(w, paste0("computed from it is too low.", average), fixed = TRUE)
+  expect_null(rec$units$item)
+})
+
 test_that("spec_from_model refuses what it cannot read, saying what to do instead", {
   skip_if_not_installed("lme4")
   # No random effects: the part of a specification hardest to guess is missing.
@@ -660,4 +1241,45 @@ test_that("spec_from_model refuses what it cannot read, saying what to do instea
   expect_error(spec_from_model(gfit), "fitted with glmer()", fixed = TRUE)
   # Not a model at all.
   expect_error(spec_from_model(42), "not an object of class 'numeric'", fixed = TRUE)
+})
+
+test_that("a pilot's columns may have names that a formula quotes", {
+  # R writes the coefficient of such a column in backticks. The backticks went into the
+  # specification's keys, which then named no column, so the call stopped.
+  skip_if_not_installed("lme4")
+  set.seed(8)
+  d <- expand.grid(item = 1:12, subject = 1:16)
+  d$type <- factor(ifelse(d$item > 6, "word", "nonword"))
+  d$freq <- stats::rnorm(12)[d$item]
+  d$site <- (d$subject - 1) %/% 4
+  d$rt <- 0.3 * d$freq + 0.4 * (d$type == "word") + stats::rnorm(16, 0, 0.5)[d$subject] +
+    stats::rnorm(192)
+  d[["reaction time"]] <- d$rt
+  d[["word type"]] <- d$type
+  d[["log-freq"]] <- d$freq
+  d[["test site"]] <- d$site
+  read <- function(formula, ...)
+    suppressWarnings(suppressMessages(spec_from_model(lme4::lmer(formula, d), ...)))
+  odd <- read(`reaction time` ~ `word type` * `log-freq` + (1 + `log-freq` || subject) +
+                (1 | item) + (1 | `test site`))
+  plain <- read(rt ~ type * freq + (1 + freq || subject) + (1 | item) + (1 | site))
+  expect_named(odd$fixed$coefficients,
+               c("word typeword", "log-freq", "word typeword:log-freq"))
+  expect_named(odd$random$subject$slopes, "log-freq")
+  expect_identical(odd$response$name, "reaction time")
+  # The same design as under plain names, with the same numbers.
+  renamed <- jsonlite::toJSON(unclass(odd)[names(odd)], digits = NA, auto_unbox = TRUE)
+  for (n in list(c("reaction time", "rt"), c("word type", "type"), c("log-freq", "freq"),
+                 c("test site", "site")))
+    renamed <- gsub(n[1], n[2], renamed, fixed = TRUE)
+  expect_identical(as.character(renamed), as.character(
+    jsonlite::toJSON(unclass(plain)[names(plain)], digits = NA, auto_unbox = TRUE)))
+  # The safeguard value is read under the fit's own name for the coefficient.
+  careful <- read(`reaction time` ~ `log-freq` + (1 | subject), effects = "safeguard")
+  expect_gt(careful$fixed$coefficients[["log-freq"]], 0)
+  # A column computed by a call that quotes a name keeps the call as its name.
+  scaled <- read(rt ~ scale(`log-freq`) + (1 | subject))
+  expect_named(scaled$fixed$coefficients, "scale(`log-freq`)")
+  expect_identical(deparse(model_formula(scaled)),
+                   ".y ~ `scale(\\`log-freq\\`)` + (1 | subject)")
 })

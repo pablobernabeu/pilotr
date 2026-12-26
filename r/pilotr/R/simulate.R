@@ -32,7 +32,7 @@
 #'   factor_name = "group", lev1 = "a", lev2 = "b", n_subject = 20,
 #'   intercept = 0, effect = 0.5, family = "gaussian", resp_name = "", sigma = 1))
 #' f <- tempfile(fileext = ".json")
-#' writeLines(spec_json(spec), f)
+#' writeLines(spec_json(spec), f, useBytes = TRUE)
 #' identical(simulate_design(load_spec(f)), simulate_design(spec))
 #' @export
 load_spec <- function(path, validate = TRUE) {

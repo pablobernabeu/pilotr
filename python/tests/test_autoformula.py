@@ -7,7 +7,7 @@ below are the R twin's, as `deparse(model_formula(spec, structure))` writes them
 examples, and tools/parity/formula_cross.py checks every example and parity case against R
 itself, the modelling columns included.
 """
-import math, os, sys
+import math, os, sys, warnings
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import pytest
@@ -60,6 +60,69 @@ def test_a_random_slope_on_an_interaction_takes_its_product_column():
     spec["random"]["item"]["slopes"] = {"cond:age": 0.02}
     assert model_formula(spec).endswith("(1 + SyntaxPC + CoherencePC || subject) + "
                                         "(1 + cond_age || item)")
+
+
+# Column names as R 4.6.2 writes them in a formula, deparse(as.name(n), backtick = TRUE). It quotes
+# the names that make.names() changes: those with other signs than letters, digits, full stops and
+# underscores, those that start with a digit, an underscore or a full stop and a digit, and the
+# reserved words. Letters beyond ASCII count as letters.
+_R_NAMES = {
+    **{n: n for n in ("freq", "a.b", "a_b", ".a", "._a", "...", "..1", "T", "x2", "return",
+                      "condición", "é", "中", "β", "ª", "Ⅰ", "a٠")},
+    **{n: "`%s`" % n for n in (
+        "I(x^2)", "log-freq", "word freq", "cond2-1", "1st", ".2way", "_a", " a", 'a"b', "x²",
+        "·a", "a\u0301", "if", "else", "repeat", "while", "function", "for", "next", "break",
+        "TRUE", "FALSE", "NULL", "Inf", "NaN", "NA", "NA_integer_", "NA_real_", "NA_character_",
+        "in")},
+    "scale(`x`)": "`scale(\\`x\\`)`", "a\\b": "`a\\\\b`", "a\nb": "`a\\nb`", "a\tb": "`a\\tb`",
+}
+
+
+def _with_names(cond="cond", freq="freq", site="site"):
+    """A design with an interaction, a random slope and an extra grouping factor, so named."""
+    key = "%s:%s" % (cond, freq)
+    return {
+        "spec_version": "0.3", "name": "named", "seed": 21,
+        "units": {"subject": {"n": 8}, "item": {"n": 6}},
+        "factors": [{"name": "condition", "levels": ["a", "b"],
+                     "contrasts": {cond: [-0.5, 0.5]}, "vary_within": ["subject", "item"]}],
+        "predictors": [{"name": freq, "varies_by": "item"}],
+        "fixed": {"intercept": 1, "coefficients": {cond: 0.6, freq: 0.3, key: 0.2}},
+        "random": {"subject": {"intercept_sd": 0.4, "slopes": {cond: 0.3}},
+                   "item": {"intercept_sd": 0.2},
+                   site: {"intercept_sd": 0.3, "over": "subject", "n": 4}},
+        "response": {"family": "gaussian", "name": "y", "sigma": 1},
+    }
+
+
+@pytest.mark.parametrize("name", sorted(_R_NAMES))
+def test_a_name_that_is_not_syntactic_in_r_is_quoted_as_r_quotes_it(name):
+    # The R twin wrote every name as it stood, so lmer() computed a column named 'I(x^2)' from x
+    # and read 'log-freq' as a difference. Both twins now quote such names, and no others.
+    spec = _with_names(freq=name)
+    del spec["random"]
+    spec["fixed"]["coefficients"] = {name: 1}
+    assert model_formula(spec) == ".y ~ " + _R_NAMES[name]
+
+
+def test_every_part_of_the_formula_is_quoted_under_each_structure():
+    spec = _with_names("cond2-1", "log-freq", "test site")
+    fixed = ".y ~ `cond2-1` + `log-freq` + `cond2-1_log-freq` + "
+    assert model_formula(spec) == model_formula(spec, "zcp") == (
+        fixed + "(1 + `cond2-1` || subject) + (1 | item) + (1 | `test site`)")
+    assert model_formula(spec, "intercepts") == (
+        fixed + "(1 | subject) + (1 | item) + (1 | `test site`)")
+
+
+def test_power_mixed_takes_columns_under_any_name():
+    pytest.importorskip("statsmodels")
+    from pilotr import power_mixed
+    odd = power_mixed(_with_names("cond2-1", "I(x^2)", "test site"), n_sims=2)["effects"]
+    plain = power_mixed(_with_names(), n_sims=2)["effects"]
+    assert list(odd) == ["cond2-1", "I(x^2)", "cond2-1_I(x^2)"]
+    # The variance components are ordered by name, which can move the last digits.
+    assert [e["mean_estimate"] for e in odd.values()] == pytest.approx(
+        [e["mean_estimate"] for e in plain.values()], rel=1e-6)
 
 
 def test_a_specification_without_any_term_is_refused_in_the_r_twins_words():
@@ -129,6 +192,81 @@ def test_a_contrast_named_after_its_own_factor_leaves_no_later_column_empty(pd):
     labels = data.column("cond")
     assert d["cond"].tolist() == [[-1.0, 0.0, 1.0][position[v]] for v in labels]
     assert d["cond2"].tolist() == [[1.0, -2.0, 1.0][position[v]] for v in labels]
+
+
+def _labelled(levels):
+    return {
+        "spec_version": "0.3", "name": "labels", "seed": 4, "units": {"subject": {"n": 3}},
+        "factors": [{"name": "f", "levels": levels, "contrasts": {"u": [-0.5, 0.5]},
+                     "vary_within": ["subject"]}],
+        "fixed": {"intercept": 0, "coefficients": {"u": 1}}, "random": {},
+        "response": {"family": "gaussian", "name": "y", "sigma": 1},
+    }
+
+
+@pytest.mark.parametrize("levels", [
+    ["1", "2"], ["0.5", "1"], ["10", "2.5"], ["TRUE", "FALSE"], ["True", "False"],
+    ["true", "false"], ["100000", "0.1"], ["-1", "1e-05"], ["1.0", "2.0"], ["01", "02"],
+    ["1.50", "2.50"], ["+1", "-1"], ["1e3", "1E4"], [".5", "1."], [" 1", " 2"], ["inf", "0"],
+    ["0.3333333333333333", "0.6666666666666666"], ["1234567890123456", "1234567890123457"]])
+def test_model_data_matches_labels_that_a_csv_file_gave_back_as_numbers(pd, levels, tmp_path):
+    # pandas reads a column of labels such as '1' and '2' as numbers, and 'TRUE' and 'FALSE' as
+    # booleans, and R's read.csv() also reads 'T' and 'F'. None matched its level, and every
+    # contrast column was nan without a warning. The R twin's test-core.R holds the same labels.
+    from pilotr import model_data
+    spec = _labelled(levels)
+    path = str(tmp_path / "sim.csv")
+    simulate(spec).to_csv(path)
+    d = pd.read_csv(path)
+    assert not isinstance(d["f"][0], str)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", UserWarning)
+        assert model_data(spec, d)["u"].tolist() == [-0.5, 0.5] * 3
+    # A missing label turns whole numbers into floats, and stays missing.
+    d["f"] = d["f"].astype(object).where(d.index != 1)
+    if levels == ["1", "2"]:
+        d["f"] = d["f"].astype(float)
+    u = model_data(spec, d)["u"].tolist()
+    assert math.isnan(u[1])
+    assert u[:1] + u[2:] == [-0.5, -0.5, 0.5, -0.5, 0.5]
+
+
+@pytest.mark.parametrize("levels", [
+    ["TRUE", "FALSE"], ["True", "False"], ["true", "false"], ["T", "F"], ["tRUE", "fALSE"]])
+def test_model_data_matches_a_boolean_in_every_spelling_that_r_or_pandas_reads(pd, levels):
+    from pilotr import model_data
+    spec = _labelled(levels)
+    d = pd.DataFrame(simulate(spec).rows)
+    d["f"] = [True, False] * 3
+    assert model_data(spec, d)["u"].tolist() == [-0.5, 0.5] * 3
+
+
+def test_model_data_warns_when_no_value_of_a_column_is_a_level(pd):
+    from pilotr import model_data
+    # Where two levels are the same number, the one with the number's own text takes it.
+    spec = _labelled(["1.0", "1"])
+    d = pd.DataFrame(simulate(spec).rows)
+    d["f"] = 1.0
+    assert model_data(spec, d)["u"].tolist() == [0.5] * 6
+    spec = _labelled(["a", "b"])
+    d = pd.DataFrame(simulate(spec).rows)
+    for value in (7, True, "A", None, math.nan):
+        d["f"] = [value] * 6
+        with pytest.warns(UserWarning) as caught:
+            u = model_data(spec, d)["u"]
+        assert [str(w.message) for w in caught] == [
+            "model_data(): no value of the column 'f' is a level of that factor ('a' and 'b'), so "
+            "its contrast columns are missing in every row. If the data come from a file, read the "
+            "column as text."]
+        assert os.path.basename(caught[0].filename) == os.path.basename(__file__)
+        assert all(math.isnan(v) for v in u)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", UserWarning)
+        d["f"] = ["a", "b", "c"] * 2
+        u = model_data(spec, d)["u"].tolist()
+        model_data(spec, d[:0])
+    assert u[:2] == u[3:5] == [-0.5, 0.5]
+    assert math.isnan(u[2]) and math.isnan(u[5])
 
 
 def test_model_data_takes_a_data_frame_and_leaves_it_as_it_was(pd):

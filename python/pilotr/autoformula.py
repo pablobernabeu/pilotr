@@ -12,8 +12,9 @@ contrast and product columns, bit for bit.
 """
 
 from __future__ import annotations
-import math
+import math, numbers, re, unicodedata, warnings
 from .simulate import Dataset, _as_spec
+from .validate import _name_list
 
 # The random-effects structures of model_formula(), named as in the R twin, whose default is the
 # first.
@@ -29,9 +30,45 @@ _NO_MODEL =("this specification has no fixed coefficients and no random effects,
              "no model to fit")
 
 
+# The words R's parser keeps for itself, which make.names() changes.
+_R_RESERVED = frozenset((
+    "if", "else", "repeat", "while", "function", "for", "next", "break", "in", "TRUE", "FALSE",
+    "NULL", "Inf", "NaN", "NA", "NA_integer_", "NA_real_", "NA_character_", "NA_complex_"))
+
+# How R writes a backslash, a backtick, a line break and a tab between backticks.
+_R_ESCAPES = str.maketrans({"\\": "\\\\", "`": "\\`", "\n": "\\n", "\r": "\\r", "\t": "\\t"})
+
+
 def _us(key):
     """The analysis column of a coefficient or slope key: ``"a:b"`` becomes ``"a_b"``."""
     return key.replace(":", "_")
+
+
+def _is_letter(c):
+    """Whether R's make.names() takes the character for a letter.
+
+    Beyond ASCII, those are the letters, the letter numbers such as a Roman numeral and the digits
+    of other scripts. On Linux, R asks the C library, which can also count the vowel signs that
+    combine with a letter, as in Devanagari. A name with one may then be quoted here and not in R,
+    which leaves the model as it is.
+    """
+    if c.isascii():
+        return c.isalpha()
+    category = unicodedata.category(c)
+    return category.startswith("L") or category in ("Nl", "Nd")
+
+
+def _quoted(name):
+    """A column's name as a formula holds it, in backticks unless it is syntactic in R.
+
+    A specification asks only that its names be non-blank and different, and R reads a column
+    named ``I(x^2)`` or ``log-freq`` as an expression unless it is quoted. The names quoted are
+    those that make.names() changes, as in the R twin's ``.quoted()``.
+    """
+    syntactic = (name not in _R_RESERVED and (name[0] == "." or _is_letter(name[0]))
+                 and not (name[0] == "." and name[1:2].isascii() and name[1:2].isdigit())
+                 and all(c in "._0123456789" or _is_letter(c) for c in name))
+    return name if syntactic else "`%s`" % name.translate(_R_ESCAPES)
 
 
 def _interaction_keys(spec):
@@ -106,6 +143,9 @@ def model_formula(spec, structure="maximal"):
     ``power_mixed()`` takes these names as the rungs of such a rule, which this package does not
     simulate.
 
+    A column whose name is not a syntactic R name, such as ``log-freq`` or ``I(x^2)``, is written in
+    backticks, so that lme4 reads the column of that name.
+
     The string is the R package's, character for character. ``power_mixed`` fits the
     ``"maximal"`` model, with each random effect as an independent variance component.
 
@@ -132,8 +172,9 @@ def model_formula(spec, structure="maximal"):
     if structure not in _STRUCTURES:
         raise ValueError("structure must be 'maximal', 'zcp' or 'intercepts'")
     fixed, groups = _model_terms(_as_spec(spec), structure)
-    terms = fixed + ["(%s %s %s)" % (" + ".join(["1"] + slopes), bar, g)
-                     for g, slopes, bar in groups]
+    terms = [_quoted(c) for c in fixed]
+    terms += ["(%s %s %s)" % (" + ".join(["1"] + [_quoted(c) for c in slopes]), bar, _quoted(g))
+              for g, slopes, bar in groups]
     if not terms:
         raise ValueError(_NO_MODEL)
     return ".y ~ " + " + ".join(terms)
@@ -148,6 +189,50 @@ def _log(x):
     if x > 0:
         return math.log(x)
     return -math.inf if x == 0 else math.nan
+
+
+# A label that R and pandas both read as a number, in the C locale's notation.
+_NUMBER = re.compile(r"[ \t]*[+-]?(([0-9]+\.?[0-9]*|\.[0-9]+)(e[+-]?[0-9]+)?|inf(inity)?)[ \t]*",
+                     re.ASCII | re.IGNORECASE)
+
+# The warning for a factor's column without a single one of its levels, word for word the R twin's.
+_NO_LEVEL = (
+    "model_data(): no value of the column '%s' is a level of that factor (%s), so its contrast "
+    "columns are missing in every row. If the data come from a file, read the column as text.")
+
+
+def _level_index(levels):
+    """A function giving a label's index among `levels`, or None for one missing or unknown.
+
+    The levels are text, but labels can come back from a CSV file as numbers or booleans. They are
+    then matched by one rule in both twins. The label's own text comes first, as R writes it, with
+    up to 15 significant digits or as TRUE and FALSE. Next, a boolean matches a level in any of the
+    spellings that R or pandas reads as one, which are T, F and true and false in any case. A
+    number matches a level that is the same number, such as ``"01"`` for 1, and pandas can read
+    one a rounding error off, so two numbers alike to 15 digits match too. Mirrors
+    ``.level_index()`` in autoformula.R.
+    """
+    position, booleans, exact, rounded = {}, {}, {}, {}
+    for i, level in enumerate(levels):
+        position[level] = i
+        if level in ("T", "F") or level.lower() in ("true", "false"):
+            booleans.setdefault(level[0] in "Tt", i)
+        if _NUMBER.fullmatch(level):
+            exact.setdefault(float(level), i)
+            rounded.setdefault("%.15g" % float(level), i)
+
+    def index(value):
+        if isinstance(value, str):
+            return position.get(value)
+        if str(value) in ("True", "False"):
+            truth = str(value) == "True"
+            return position.get("TRUE" if truth else "FALSE", booleans.get(truth))
+        if isinstance(value, numbers.Real) and value == value:
+            text = str(int(value)) if isinstance(value, numbers.Integral) else "%.15g" % value
+            return position.get(text, exact.get(float(value), rounded.get("%.15g" % value)))
+        return None
+
+    return index
 
 
 def model_data(spec, dataset):
@@ -173,7 +258,10 @@ def model_data(spec, dataset):
         an unrecognised field is an error, even in a dict that `load_spec` read leniently.
     dataset : Dataset or pandas.DataFrame
         A data set simulated from `spec`, as `simulate` returns it, or a DataFrame with its columns.
-        A DataFrame is copied, so the one given is left as it was.
+        A DataFrame is copied, so the one given is left as it was. Labels that `pandas.read_csv`
+        turned into numbers or booleans, such as ``1`` for ``"1"`` or ``"01"``, are matched to
+        their levels. A column without a single level of its factor draws a warning, since the
+        contrast columns are then ``nan`` in every row.
 
     Returns
     -------
@@ -214,8 +302,11 @@ def _model_data(spec, dataset):
     factors = spec["factors"]
     index = []
     for f in factors:
-        position = {level: i for i, level in enumerate(f["levels"])}
-        index.append([position.get(v) for v in d[f["name"]]])
+        idx = list(map(_level_index(f["levels"]), d[f["name"]]))
+        if idx and all(i is None for i in idx):
+            warnings.warn(_NO_LEVEL % (f["name"], _name_list(["'%s'" % v for v in f["levels"]])),
+                          UserWarning, stacklevel=3)
+        index.append(idx)
     for f, idx in zip(factors, index):
         for col, values in f["contrasts"].items():
             d[col] = [math.nan if i is None else float(values[i]) for i in idx]

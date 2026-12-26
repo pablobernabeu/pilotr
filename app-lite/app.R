@@ -377,7 +377,9 @@ server <- function(input, output, session) {
   current_spec <- reactive({
     if (isTRUE(input$use_pasted) && nzchar(trimws(input$pasted %||% ""))) {
       spec <- tryCatch({
-        tf <- tempfile(fileext = ".json"); writeLines(input$pasted, tf); load_spec(tf)
+        # As UTF-8, which load_spec() reads, whatever the session's locale.
+        tf <- tempfile(fileext = ".json")
+        writeLines(enc2utf8(input$pasted), tf, useBytes = TRUE); load_spec(tf)
       }, error = function(e) e)
       if (inherits(spec, "error")) { parse_error(conditionMessage(spec)); return(NULL) }
       parse_error(NULL); spec
@@ -658,7 +660,22 @@ server <- function(input, output, session) {
     con <- base::file(file, open = "wb")
     on.exit(close(con), add = TRUE)
     if (!endsWith(text, "\n")) text <- paste0(text, "\n")
-    writeLines(text, con, sep = "")
+    writeLines(enc2utf8(text), con, sep = "", useBytes = TRUE)
+  }
+
+  # The data as write.csv() writes them, in UTF-8 whatever the locale. write.csv() puts text into
+  # the session's encoding, where a C locale has only '<U+00E1>' for an accented letter. UTF-8
+  # bytes that are not marked as such pass through it unchanged.
+  write_data_download <- function(data, file) {
+    utf8_bytes <- function(x) {
+      x <- enc2utf8(as.character(x))
+      Encoding(x) <- "unknown"
+      x
+    }
+    text <- vapply(data, function(v) is.character(v) || is.factor(v), logical(1))
+    data[text] <- lapply(data[text], utf8_bytes)
+    names(data) <- utf8_bytes(names(data))
+    write.csv(data, file, row.names = FALSE)
   }
 
   # ---- reproducible R script ----
@@ -687,7 +704,7 @@ server <- function(input, output, session) {
     },
     content = function(file) {
       s <- last_sim()
-      if (is.null(s)) writeLines("", file) else write.csv(s$data, file, row.names = FALSE)
+      if (is.null(s)) writeLines("", file) else write_data_download(s$data, file)
     })
 
   # Keep the download links live even while their tab is hidden, so a click always works

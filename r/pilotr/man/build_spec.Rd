@@ -33,7 +33,10 @@ within-subject and crossed designs and the response family with its parameters.
 }
 \details{
 A response of the Gaussian, lognormal, shifted lognormal or ex-Gaussian family is rounded to
-four decimals, and a \code{beta} response is left unrounded. Rounding moves every proportion near 0
+four decimals, and a \code{beta} response is left unrounded. A warning says so when the residual
+standard deviation of a Gaussian or ex-Gaussian response is below 0.0001, as it is for an
+amplitude in volts, because four decimals then leave little or nothing of the response. For a
+\code{beta} response, rounding moves every proportion near 0
 or 1 onto the nearest value inside the interval at that many decimals. At four decimals, 9.8\% of the
 40,000 rows of a design with \code{phi = 0.8} landed on 0.0001 or 0.9999, and rows at such a bound
 dominate a Beta likelihood (see \code{\link[=brms_bridge]{brms_bridge()}}). Unrounded, the data keep the distribution the

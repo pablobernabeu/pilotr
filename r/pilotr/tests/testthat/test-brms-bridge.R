@@ -266,3 +266,45 @@ test_that("printing returns its input invisibly", {
   expect_invisible(print(b))
   expect_identical(print(b), b)
 })
+
+# brms gives a column whose name is not syntactic a coefficient name of its own, and computes a term
+# such as I(x^2) from x. The bridge wrote 'RT ~ word freq', which is no formula, and 'y ~ x +
+# I(x^2)', which is another model.
+test_that("names that brms cannot carry are refused, and each is named", {
+  expect_error(brms_bridge(named_spec(freq = "log-freq")),
+               paste("brms cannot carry the column 'log-freq' of this specification, whose name",
+                     "is not a syntactic R name. Rename it, for example to 'log.freq'."),
+               fixed = TRUE)
+  expect_error(brms_bridge(named_spec("cond2-1", "I(x^2)", "test site", "reaction time")),
+               paste("brms cannot carry the columns 'cond2-1' and 'I(x^2)', the grouping factor",
+                     "'test site' and the response 'reaction time' of this specification, whose",
+                     "names are not syntactic R names. Rename them, for example to 'cond2.1',",
+                     "'I.x.2.', 'test.site' and 'reaction.time'."), fixed = TRUE)
+  # A column that only a random slope uses is in the formula too.
+  spec <- named_spec("2nd")
+  spec$fixed$coefficients <- list(freq = 0.3)
+  expect_error(brms_bridge(spec), "the column '2nd'", fixed = TRUE)
+  # The script comes from the same model, and nothing is written when it is refused.
+  f <- tempfile(fileext = ".R")
+  expect_error(generate_design_analysis(named_spec(freq = "log-freq"), "log-freq", file = f),
+               "brms cannot carry the column 'log-freq'", fixed = TRUE)
+  expect_false(file.exists(f))
+})
+
+# terms() returns its labels without an encoding mark, and sort(method = "radix") refuses unmarked
+# text beyond ASCII, so both functions stopped on a coefficient with an accented letter.
+test_that("a coefficient named with accented letters reaches the formula, priors and script", {
+  accented <- "condici\u00f3n"
+  spec <- named_spec(accented, "edad")
+  spec$fixed$coefficients <- stats::setNames(list(0.3, 0.6, 0.2),
+                                             c("edad", accented, paste0(accented, ":edad")))
+  b <- brms_bridge(spec)
+  # brms names the interaction after its parts in the order of the formula, as for ASCII names.
+  key <- paste0("edad:", accented)
+  expect_identical(b$formula, paste0("y ~ edad + ", accented, " + ", key, " + (1 + ", accented,
+                                     " | subject) + (1 | item) + (1 | site)"))
+  for (k in c("edad", accented, key))
+    expect_true(any(grepl(sprintf('coef = "%s"', k), b$priors, fixed = TRUE)), info = k)
+  script <- strsplit(generate_design_analysis(spec, paste0(accented, ":edad")), "\n")[[1]]
+  expect_true(paste0("  ", b$formula, ",") %in% script)
+})

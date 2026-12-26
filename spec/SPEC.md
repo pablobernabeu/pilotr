@@ -308,7 +308,8 @@ as the emitted analysis model. A 0.2 implementation draws an interaction slope a
 it, so the simulated data lack variance that the specification declares, and the power computed
 from them is overstated, the anticonservative direction against which Barr et al. (2013) warn.
 
-`Σ` must be positive definite. One that is not is an error naming the grouping factor and the
+`Σ` must be positive definite or singular, as it is with a correlation of 1 or with correlations
+of 0.8, 0.6 and 0 among three terms. Any other is an error naming the grouping factor and the
 random-effect column at which the factorisation failed. Clamping the failing pivot at zero and
 continuing would produce random effects whose standard deviations are several times the requested
 ones without reporting anything. A standard deviation of exactly zero is a different matter and
@@ -540,6 +541,12 @@ tables from one specification.
 6. A correlation key names two different terms, and each pair is given once, in one order.
 7. `random.item` appears only in a design with an item unit. Without one, it would be dropped from
    the simulated data, while `model_formula()` would still put an item term into the analysis.
+
+A name need not be a syntactic R name. `log-freq` and `I(x^2)` are columns like any other, and
+`model_formula()` writes such a name in backticks in both packages, because R would read it as an
+expression. The names quoted are those that R's `make.names()` would change. brms rewrites them, so
+R's `brms_bridge()` and `generate_design_analysis()` refuse a specification in which a contrast
+column or a predictor of the model, an additional grouping factor or the response has one.
 
 ## Accumulation order (identical across all implementations)
 
@@ -848,16 +855,20 @@ factorised row by row by the Cholesky–Banachiewicz algorithm. Every sum is a l
 index order, and an empty one is 0.
 
 ```
-tol ← ε · q · max(Σ[1,1], …, Σ[q,q], 1)          with ε = 2^−52
 for i = 1, …, q:
     for j = 1, …, i:
         s ← L[i,1]·L[j,1] + … + L[i,j−1]·L[j,j−1]
         if i = j:
             d ← Σ[i,i] − s
-            refuse if d < −tol, otherwise L[i,i] ← sqrt(max(d, 0))
+            refuse if d < −10^−8 · Σ[i,i], otherwise L[i,i] ← sqrt(max(d, 0))
+        else if L[j,j] ≠ 0:
+            L[i,j] ← (Σ[i,j] − s) / L[j,j]
         otherwise:
-            L[i,j] ← (Σ[i,j] − s) / L[j,j] if L[j,j] ≠ 0, otherwise 0
+            refuse if |Σ[i,j] − s| > 10^−6 · √Σ[i,i] · √Σ[j,j], otherwise L[i,j] ← 0
 ```
+
+The last refusal is of correlations that contradict one another beside a term without variance of
+its own, as 1, 0.5 and −0.5 do among three terms. No pivot is negative there.
 
 Each unit, or each group of an additional grouping factor, then takes `b ← L · z` for `q` new
 normals, each element of `b` a left fold over all `q` terms of its row.

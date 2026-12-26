@@ -162,6 +162,36 @@ test_that("a sweep of one coefficient solves for a minimum detectable effect", {
   expect_lt(abs(s$value - stats::power.t.test(n = 50, sd = 1, power = 0.8)$delta), 0.05)
 })
 
+# build_spec() calls its coefficient 'effect', so the swept column and the column of focal effects
+# have one name, and solve_curve() looked for the focal effect among the swept values.
+test_that("a sweep of the coefficient named 'effect' solves for it by name", {
+  # power_mixed() without the fits: a table with one row per focal effect, as print() shows it.
+  tested <- function(spec) {
+    d <- spec$fixed$coefficients$effect
+    data.frame(effect = c("effect", "other"), power = c(stats::pnorm(3 * d - 1.5), 0.05),
+               n_sims = 200)
+  }
+  spec <- build_spec(list(
+    name = "mde", seed = 3, design_kind = "between", n_subject = 20, factor_name = "group",
+    lev1 = "a", lev2 = "b", intercept = 0, effect = 0.5, family = "gaussian",
+    resp_name = "score", sigma = 1))
+  curve <- sweep_spec(spec, "fixed$coefficients$effect", c(0.2, 0.4, 0.6, 0.8), tested)
+  expect_identical(names(curve)[1:2], c("effect", "effect"))
+  solved <- solve_curve(curve, target = 0.8, effect = "effect", transform = "identity")
+  expect_equal(solved$value, (stats::qnorm(0.8) + 1.5) / 3, tolerance = 1e-3)
+  expect_identical(solved$x, "effect")
+  expect_error(solve_curve(curve, target = 0.8, effect = "cond", transform = "identity"),
+               "`curve` holds no focal effect named 'cond'. It holds: effect, other.", fixed = TRUE)
+  # precision_design() calls the column of focal effects 'param'.
+  names(curve)[2] <- "param"
+  expect_equal(solve_curve(curve, target = 0.8, effect = "effect", transform = "identity"), solved)
+  # A leading column of names is still the column of focal effects.
+  named <- data.frame(effect = curve$param, n = curve$effect, param = 1, power = curve$power,
+                      n_sims = 200)
+  expect_equal(solve_curve(named, target = 0.8, x = "n", effect = "effect",
+                           transform = "identity")$value, solved$value)
+})
+
 # Each grid point draws its own replicates. Every point used to reuse the specification's seed, so
 # neighbouring points shared their random numbers, while solve_curve() fits them as independent
 # binomial counts. Its nominal 95% intervals then covered the true sample size 88% of the time on a

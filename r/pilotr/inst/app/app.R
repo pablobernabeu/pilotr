@@ -379,7 +379,9 @@ server <- function(input, output, session) {
       # data), which is exactly what load_spec()'s validation refuses. validate() surfaces the
       # message in every output that reads the spec.
       spec <- tryCatch({
-        tf <- tempfile(fileext = ".json"); writeLines(txt, tf); load_spec(tf)
+        # As UTF-8, which load_spec() reads, whatever the session's locale.
+        tf <- tempfile(fileext = ".json")
+        writeLines(enc2utf8(txt), tf, useBytes = TRUE); load_spec(tf)
       }, error = function(e) e)
       if (inherits(spec, "error")) validate(need(FALSE, conditionMessage(spec)))
       return(spec)
@@ -476,7 +478,22 @@ server <- function(input, output, session) {
     con <- base::file(file, open = "wb")
     on.exit(close(con), add = TRUE)
     if (!endsWith(text, "\n")) text <- paste0(text, "\n")
-    writeLines(text, con, sep = "")
+    writeLines(enc2utf8(text), con, sep = "", useBytes = TRUE)
+  }
+
+  # The data as write.csv() writes them, in UTF-8 whatever the locale. write.csv() puts text into
+  # the session's encoding, where a C locale has only '<U+00E1>' for an accented letter. UTF-8
+  # bytes that are not marked as such pass through it unchanged.
+  write_data_download <- function(data, file) {
+    utf8_bytes <- function(x) {
+      x <- enc2utf8(as.character(x))
+      Encoding(x) <- "unknown"
+      x
+    }
+    text <- vapply(data, function(v) is.character(v) || is.factor(v), logical(1))
+    data[text] <- lapply(data[text], utf8_bytes)
+    names(data) <- utf8_bytes(names(data))
+    write.csv(data, file, row.names = FALSE)
   }
 
   # A download is named after the specification it holds, with "design" standing in for an empty
@@ -749,7 +766,7 @@ server <- function(input, output, session) {
       s <- sim()$spec
       paste0(file_stem(s$name), "_seed", format(s$seed, scientific = FALSE), ".csv")
     },
-    content = function(file) write.csv(sim()$data, file, row.names = FALSE))
+    content = function(file) write_data_download(sim()$data, file))
 }
 
 shinyApp(ui, server)

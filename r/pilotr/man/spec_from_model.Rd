@@ -32,8 +32,9 @@ levels the fit had, and is normally raised above it, since a specification is re
 fit to plan a larger study.}
 
 \item{n_item}{Number of items, treated the same way as \code{n_subject}. An error when the model
-has no second crossed grouping factor to act as items, because there is then no item unit to
-resize.}
+has no second crossed grouping factor to act as items, because there are then no items to
+resize. The repeated trials of such a pilot are counted in \code{units$item$n} of the result (see
+Details).}
 
 \item{family}{The response family of the returned specification. \code{NULL}, the default, gives
 \code{"gaussian"}, which is what a \code{lmer} fit is on the scale it was fitted on. A single string
@@ -137,11 +138,19 @@ predictor is on that scale as well. Ask for one of those with \code{family}, in 
 when the family needs a parameter the fit cannot supply, as in
 \code{family = list(family = "shifted_lognormal", shift = 200)}.
 
+A fit with prior weights or an offset is refused, since a specification has no field for either.
+The residual standard deviation of a weighted fit belongs to an observation of weight 1. Refit
+the model without the weights, and subtract an offset from the response before fitting.
+
 Whether a numeric column of the model frame was a contrast-coded factor or a continuous
 covariate is not recorded anywhere in a fitted model, so it is inferred here. A column that is
-a factor, a character vector or a logical vector is treated as categorical and its own
-contrast coding is read with \code{\link[stats:contrasts]{stats::contrasts()}}, which makes the emitted contrast-column
-names agree with the coefficient names lme4 produced. A numeric column with exactly two
+a factor, a character vector or a logical vector is treated as categorical. Its contrast coding
+is the one the model was fitted with, whether that came from the column, the \code{contrasts} argument
+or the option of that name, which makes the emitted contrast-column names agree with the
+coefficient names lme4 produced, without the backticks lme4 puts round a name such as
+\code{log-freq}. lme4 applies the \code{contrasts} argument to the fixed effects
+only, so a factor whose random slope has another coding is refused. Set the coding on the data
+column, with \code{contrasts(data$cond) <- "contr.sum"} for example. A numeric column with exactly two
 distinct values is also treated as categorical, on the reasoning that a two-valued numeric
 predictor in a factorial experiment is a coded factor far more often than it is a covariate.
 Any other numeric column becomes a continuous predictor, with \code{mean} and \code{sd} taken from the
@@ -178,14 +187,46 @@ column called \code{z_freq} for an interaction and settles where to
 split a name with several underscores. A recognised product column is reported and re-keyed to
 \code{a:b}, and it contributes no factor or predictor of its own.
 
-Grouping factors named \code{subject} and \code{item} are used as they stand. Otherwise, the one with the
-most levels becomes \code{subject}, the largest remaining factor that is crossed with it becomes
-\code{item}, and every other grouping factor becomes an extra \code{random} entry with the \code{over} and
-\code{n} fields that pilotr's additional grouping factors take, \code{over} being decided by which unit
-the factor partitions. Any renaming is reported by a message and recorded in the
-\code{group_mapping} attribute of the result. When each subject saw only some of the items, the
-item unit gains a \code{per_subject} count, so that the recovered design keeps the partial crossing
-of the original.
+Grouping factors named \code{subject} and \code{item} are used as they stand. Where a model has no factor
+of one of these names, a nested factor that holds the name takes its place, such as \code{item:set}
+for \code{(1 | set/item)}, and of several, the one with the fewest groups. Without these names, the
+grouping factor with the most levels becomes \code{subject}, and the largest remaining factor that is
+crossed with it becomes \code{item}. A model with a factor named \code{item} and none named \code{subject} keeps
+it as the items. Its subjects are then the largest factor crossed with the items or, if there is
+none, nested in them, as in \code{(1 | item/participant)}. A factor that leaves another one with
+neither whole subjects nor whole items is passed over where a different choice avoids that. Every
+other grouping factor whose groups hold whole subjects or
+whole items becomes an extra \code{random} entry with the \code{over} and \code{n} fields that pilotr's
+additional grouping factors take, \code{over} being decided by which unit the factor partitions. A
+nested term such as \code{(1 | site/subject)} therefore gives subjects and an extra entry \code{site} over
+them. Any renaming is reported by a message and recorded in the \code{group_mapping} attribute of the
+result. When each subject saw only some of the items, the item unit gains a \code{per_subject} count,
+so that the recovered design keeps the partial crossing of the original.
+
+A term whose groups hold neither whole subjects nor whole items has no counterpart in a
+specification and is refused. Beside \code{(1 | subject)}, that is the case of \code{(1 | subject:item)},
+and of \code{(1 | subject:cond)} for a condition that varies within subjects. A random slope,
+\code{(1 + cond | subject)}, holds the variation of the latter, and the message proposes it. Without
+\code{(1 | subject)}, the groups of \code{(1 | subject:cond)} become the subjects and the condition varies
+between them, which is right when the numbering of the subjects starts again in each condition.
+A warning reports the reading when the same subject numbers occur in several conditions, since
+the fit does not show whether they stand for the same subjects. The same applies to items.
+
+A specification simulates one observation for each combination of subject, item and level of the
+within factors. A pilot whose model has no random effects of items, such as
+\code{lmer(rt ~ cond + (1 | subject))}, often has many trials per subject and condition, and its
+residual standard deviation is that of one trial. The returned specification then carries them
+as an item unit without random effects, whose \code{n} is the number of trials in each cell, and a
+message reports it. The simulated data number the trials in a column \code{item}, and a change to
+\code{units$item$n} in the returned specification plans another number. Each cell gets as many
+trials, which keeps the median subject's number of observations. Where a condition was rarer
+than another in the pilot, power therefore comes out too high for a study that keeps it rare.
+Repeated trials are not carried when the model has items, since no field of a specification
+holds several observations of an item in one cell, or when it uses the name \code{item} for another
+term. The power computed from one observation per cell is then too low, and a warning says so,
+unless the pilot has no more observations than the specification simulates with the pilot's
+numbers of subjects and items. Averaging the observations of each cell before the model is
+fitted plans the pilot's design, since the residual standard deviation is then that of the mean.
 
 A factor that varies within both units is crossed with every subject-item pair unless it sets
 \code{counterbalance}, a field of specification version 0.4. A pilot run in counterbalanced lists,

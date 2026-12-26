@@ -93,7 +93,7 @@ def _phi(x: float) -> float:
 
 def _num(v: float) -> str:
     """Every number reaching a refusal message goes through this, so that the two engines
-    format it the same way. Both call the C library's %g on a double."""
+    format it the same way, with six significant digits of its exact value."""
     return "%g" % v
 
 
@@ -211,8 +211,9 @@ def _records(curve):
 
 
 def _columns(curve):
-    """The column names of a curve, taken from its first row."""
-    return list(curve[0].keys())
+    """The column names of a curve: those of its first row, then any that a later row adds, since
+    R's jsonlite leaves a missing value out of its row."""
+    return list(dict.fromkeys(k for r in curve for k in r))
 
 
 def _column(curve, given, auto, label, arg):
@@ -245,14 +246,20 @@ def _probability(v, arg):
 
 
 def _rows(curve, effect):
-    """The rows to fit, after selecting a focal effect if one was named."""
+    """The rows to fit, after selecting a focal effect if one was named.
+
+    R's ``sweep_spec()`` over the coefficient called 'effect' leads with a column of that name, so
+    a leading column of numbers holds the swept values and is passed over for another one.
+    """
     if effect is None:
         return list(range(len(curve)))
     cols = _columns(curve)
     col = [c for c in _EFFECT_COLUMNS if c in cols]
+    if len(col) > 1 and all(_is_real(r.get(cols[0], 0)) for r in curve):
+        col = [c for c in col if c != cols[0]]
     if not col:
         raise ValueError("`curve` has no 'effect' or 'param' column to select a focal effect from.")
-    have = [str(r[col[0]]) for r in curve]
+    have = [str(r.get(col[0])) for r in curve]
     keep = [i for i, v in enumerate(have) if v == str(effect)]
     if not keep:
         seen = list(dict.fromkeys(have))
@@ -265,11 +272,12 @@ def _numeric(curve, name, keep, what):
     """One column as a list of floats, refusing a column that is not numeric. A missing entry
     becomes a nan, because that is what it is: the R twin reads the same
     absence as NA and drops the point for want of a rate, and a curve carried across the two
-    languages as JSON arrives with its NAs written as nulls. What the refusal is for is a
-    column of the wrong kind, a label or a string, which no amount of dropping would rescue."""
+    languages as JSON arrives with its NAs left out of their rows or written as nulls. What the
+    refusal is for is a column of the wrong kind, a label or a string, which no amount of
+    dropping would rescue."""
     out = []
     for i in keep:
-        v = curve[i][name]
+        v = curve[i].get(name)
         if v is None:
             out.append(float("nan"))
             continue
@@ -377,8 +385,9 @@ def solve_curve(curve, target, x=None, y=None, n=None, effect=None,
     ----------
     curve : sequence of dict, or data frame
         A curve, as returned by `power_curve`: one record per swept value, holding the swept
-        value, a decision rate and the number of replicates behind it. A pandas data frame, or
-        any table with a ``to_dict("records")`` method, is read as its records.
+        value, a decision rate and the number of replicates behind it. A record without a rate or
+        a count is left out of the fit, whether the value is `None`, `nan` or absent. A pandas
+        data frame, or any table with a ``to_dict("records")`` method, is read as its records.
     target : float
         The decision rate to solve for, strictly between 0 and 1.
     x : str, optional
@@ -394,8 +403,9 @@ def solve_curve(curve, target, x=None, y=None, n=None, effect=None,
         `n_converged` or `n_sims`, whichever is present.
     effect : str, optional
         Which focal effect to solve for, when the curve holds more than one. Matched against
-        the `effect` or `param` column. `None`, the default, uses every record, which is
-        correct only when the curve holds one effect.
+        the `effect` or `param` column, and not against a leading column of swept values that has
+        one of these names. `None`, the default, uses every record, which is correct only when
+        the curve holds one effect.
     transform : str, optional
         The scale the swept value is fitted on: `"sqrt"` (the default, for a sample size),
         `"identity"` or `"log"`.

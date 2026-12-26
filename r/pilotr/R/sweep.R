@@ -79,7 +79,9 @@
 #' `sweep_spec(spec, "fixed$coefficients$cond", c(0, 0.02, 0.04), power_mixed)` keeps the other
 #' coefficients and names the leading column `cond`, so
 #' `solve_curve(curve, target = 0.8, effect = "cond", transform = "identity")` returns the
-#' minimum detectable effect.
+#' minimum detectable effect. The coefficient that [build_spec()] writes is called `effect`, as is
+#' the column of focal effects from [power_mixed()]. [solve_curve()] tells the two apart, but
+#' `curve$effect` is then the swept value, and `.name = "size"` gives it a name of its own.
 #'
 #' @param spec A design specification (path or list).
 #' @param path The field to vary, as `"units$subject$n"` or `c("units", "subject", "n")`.

@@ -22,7 +22,11 @@
 #' With one subject at a level, the pooled variance rests on the other level alone, and with one at
 #' each it has no degree of freedom at all.
 #'
-#' A specification with no coefficient for the factor's contrast has a true effect of 0, so
+#' The true effect is the difference between the levels that the coefficients imply. It sums every
+#' coefficient on a contrast of the factor, and in an interaction with a continuous predictor the
+#' coefficient is multiplied by the predictor's mean. With `group` coded -0.5 and 0.5 and `age`
+#' drawn with a mean of 40, coefficients of -0.2 for `group` and 0.01 for `group:age` give a true
+#' effect of 0.2. Without such a coefficient, or when the terms cancel, the true effect is 0, so
 #' `type_s` and `type_m` are `NaN`.
 #'
 #' Power, Type S and Type M are each estimated from a finite number of replicates, so each is
@@ -32,6 +36,10 @@
 #' rest on the significant replicates alone, often a handful. Type S has a Wilson interval,
 #' because its standard error is zero whenever no sign is wrong. Type M has its standard error,
 #' the standard deviation of the exaggeration ratios over the square root of their number.
+#'
+#' A rounded response can leave a small group without spread. When neither group has any, the
+#' t statistic is taken as infinite if the groups differ, and the replicate as not significant if
+#' they do not.
 #'
 #' A directional prediction calls for a one-sided test, which `alternative` selects. The estimate
 #' is the mean of the second level minus that of the first, whose true value is `true_effect`.
@@ -97,13 +105,7 @@ power_design <- function(spec, n_sims = 1000, alpha = 0.05, workers = 1, cl = NU
   if (!is.null(refusal)) stop(refusal, call. = FALSE)
   f <- Filter(function(f) !is.null(f[["between"]]), spec[["factors"]])[[1]]
   fname <- f[["name"]]; lev0 <- f[["levels"]][1]; lev1 <- f[["levels"]][2]
-  col <- names(f[["contrasts"]])[1]; vals <- f[["contrasts"]][[col]]
-  # A specification may leave the contrast out of `coefficients`, `{}` included, and the
-  # simulator then generates no effect, so the true effect is 0, not a NULL that would reach the
-  # Type S and Type M guard as a zero-length value and stop the run.
-  beta <- spec[["fixed"]][["coefficients"]][[col]]
-  if (is.null(beta)) beta <- 0
-  true_effect <- beta * (vals[2] - vals[1])
+  true_effect <- .two_group_difference(spec, f[["contrasts"]])
   yname <- spec[["response"]][["name"]]
   seeds <- replicate_seeds(spec[["seed"]], n_sims)
 
@@ -195,6 +197,57 @@ power_design <- function(spec, n_sims = 1000, alpha = 0.05, workers = 1, cl = NU
   sprintf("The power backend needs at least 2 %ss at each level of the between factor.", unit)
 }
 
+# The mean of x^k for a continuous predictor x as simulate_design() draws it, uniform or normal, by
+# recursion over the powers. For k = 1, it is the predictor's mean. Mirrors _predictor_moment() in
+# power.py, operation for operation, so that the twins return the same double.
+.predictor_moment <- function(p, k) {
+  if (identical(p[["dist"]], "uniform")) {
+    lo <- as.numeric(p[["min"]]); hi <- as.numeric(p[["max"]])
+    s <- 1; pw <- 1                          # the sum of lo^i * hi^(j - i) over i, and hi^j
+    for (j in seq_len(k)) { pw <- pw * hi; s <- s * lo + pw }
+    return(s / (k + 1))
+  }
+  m <- as.numeric(.orelse(p[["mean"]], 0)); sd <- as.numeric(.orelse(p[["sd"]], 1))
+  v <- sd * sd
+  before <- 0; now <- 1
+  for (j in seq_len(k)) { nxt <- m * now + (j - 1) * v * before; before <- now; now <- nxt }
+  now
+}
+
+# The mean of the factor's second level minus that of its first, as the coefficients imply it.
+# Every coefficient counts, not only that of one contrast, since the factor may have several and an
+# interaction moves the difference by its coefficient times the mean of the predictor. Predictors
+# are drawn independently, so the mean of a product of different ones is the product of their
+# means. A coefficient that does not involve the factor adds 0, and with no coefficient at all, as
+# in `{}`, the difference is 0. Terms that cancel can leave a rounding residue such as 5.6e-17, by
+# which Type M would be divided, so a sum within a few units of rounding of its terms is 0. `size`
+# holds the sum of their absolute values. Mirrors _two_group_difference() in power.py, in the same
+# order.
+.two_group_difference <- function(spec, contrasts) {
+  predictors <- as.list(spec[["predictors"]])
+  names(predictors) <- vapply(predictors, function(p) p[["name"]], character(1))
+  coefs <- spec[["fixed"]][["coefficients"]]
+  difference <- 0; size <- 0
+  for (key in names(coefs)) {
+    parts <- strsplit(key, ":", fixed = TRUE)[[1L]]
+    lower <- 1; upper <- 1
+    for (i in seq_along(parts)) {
+      values <- contrasts[[parts[i]]]
+      if (!is.null(values)) {
+        lower <- lower * values[1L]; upper <- upper * values[2L]
+      } else if (!parts[i] %in% parts[seq_len(i - 1L)]) {
+        m <- .predictor_moment(predictors[[parts[i]]], sum(parts == parts[i]))
+        lower <- lower * m; upper <- upper * m
+      }
+    }
+    if (upper != lower) {
+      difference <- difference + coefs[[key]] * (upper - lower)
+      size <- size + abs(coefs[[key]]) * (abs(upper) + abs(lower))
+    }
+  }
+  if (abs(difference) <= 8 * 2^-52 * size) 0 else difference
+}
+
 # One Monte Carlo replicate of the two-group analysis. Kept at top level, out of a closure, so
 # that only the arguments travel to PSOCK workers. Returns c(estimate, p). t.test() takes a
 # one-sided p-value from the same t as the two-sided one, the upper tail for "greater" and the
@@ -205,6 +258,17 @@ power_design <- function(spec, n_sims = 1000, alpha = 0.05, workers = 1, cl = NU
   d <- simulate_design(s, validate = FALSE)
   g0 <- d[[yname]][d[[fname]] == lev0]
   g1 <- d[[yname]][d[[fname]] == lev1]
-  c(mean(g1) - mean(g0),
-    stats::t.test(g1, g0, var.equal = TRUE, alternative = alternative)$p.value)
+  p <- if (all(g0 == g0[1L]) && all(g1 == g1[1L]))
+    .constant_groups_p(g1[1L] - g0[1L], alternative)
+  else stats::t.test(g1, g0, var.equal = TRUE, alternative = alternative)$p.value
+  c(mean(g1) - mean(g0), p)
+}
+
+# The p-value when neither group varies, as a rounded response in small groups can give, from the
+# limit of t as the spread goes to 0. t is infinite when the groups differ, and it is undefined,
+# hence NaN and not significant, when they do not. t.test() stops on such data, and scipy's answer
+# depends on how the means are rounded. Mirrors _constant_groups_p() in power.py.
+.constant_groups_p <- function(difference, alternative) {
+  if (difference == 0) return(NaN)
+  if (alternative == "two.sided" || (alternative == "greater") == (difference > 0)) 0 else 1
 }

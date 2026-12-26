@@ -41,6 +41,11 @@ first is the coefficient \code{age:cond}. The formula and the priors use the nam
 specification that gives one interaction two keys, such as \code{cond:age} and \code{age:cond}, is
 refused, since brms estimates a single coefficient for it.
 
+brms rewrites a name that is not a syntactic R name, such as \code{log-freq} or \code{I(x^2)}, so no prior
+could be written for its coefficient. A specification with such a name for a contrast column, a
+predictor, a grouping factor or the response is refused, with a message that lists the names to
+change. \code{\link[=model_formula]{model_formula()}} and the analyses that use \code{lme4} take any name.
+
 For \code{gaussian} and \code{exgaussian} responses, the coefficients are on the response's own scale,
 and for \code{lognormal} and \code{shifted_lognormal} on the scale of its logarithm, so their priors are
 scaled to the data the design produces. Take \code{sd_y} to be the square root of the total

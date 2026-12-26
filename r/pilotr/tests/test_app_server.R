@@ -496,6 +496,28 @@ testServer(app = app_dir, {
                 paste(got, collapse = ", ")))
 })
 
+# A specification file and the data are UTF-8 whatever the locale. In a C locale, the app staged a
+# pasted specification and wrote its downloads with '<U+00E1>' for an accented letter.
+testServer(app = app_dir, {
+  do.call(session$setInputs, start_inputs)
+  labels <- c("f\u00e1cil", "dif\u00edcil")
+  accented <- jsonlite::fromJSON(pasted_designs()$three, simplifyVector = FALSE)
+  accented$factors[[1]]$levels[1:2] <- labels
+  accented <- as.character(jsonlite::toJSON(accented, auto_unbox = TRUE, digits = NA))
+  locale <- Sys.getlocale("LC_CTYPE")
+  suppressWarnings(Sys.setlocale("LC_CTYPE", "C"))
+  got <- tryCatch({
+    session$setInputs(spec_json_in = accented, simulate = 1)
+    list(spec = load_spec(output$dl_spec), data = readLines(output$dl_data, encoding = "UTF-8"))
+  }, error = function(e) NULL, finally = suppressWarnings(Sys.setlocale("LC_CTYPE", locale)))
+  check(identical(unlist(got$spec$factors[[1]]$levels)[1:2], labels),
+        "installed app: a pasted specification keeps its accented labels in a C locale")
+  data <- simulate_design(got$spec)
+  check(all(labels %in% data[[got$spec$factors[[1]]$name]]) &&
+          identical(got$data, enc2utf8(csv_lines(data))),
+        "installed app: the data download keeps them too, and is otherwise what write.csv() gives")
+})
+
 # The power curve extends its grid until the grid brackets the 0.80 target. The grid used to stop
 # at twice N subjects, which for the default design is the target itself, 127.5 subjects by
 # power.t.test(), so about half of all runs were refused and those that solved were biased low.

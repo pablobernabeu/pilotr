@@ -98,6 +98,11 @@
 # The analysis script, taking one replicate from the embedded specification through to a verdict
 # per focal effect. `f` carries the focal names and true values, `bridge` the model.
 .da_analysis_lines <- function(spec, f, rule, gate, bridge) {
+  json <- spec_json(spec)
+  embedded <- .ascii_json(json)
+  # The names in the model have to stand as they are, since R allows no escape in a symbol.
+  accented <- !identical(.ascii_json(paste(bridge$formula, collapse = "")),
+                         paste(bridge$formula, collapse = ""))
   c(
     "#!/usr/bin/env Rscript",
     "# ---------------------------------------------------------------------------",
@@ -115,6 +120,10 @@
     "# value below 1 or to text that is not a number, PILOTR_REP runs replicate 1,",
     "# which, like every replicate, is seeded by replicate_seeds() rather than with",
     "# the specification's own seed. Leave both unset for a single interactive run.",
+    if (accented) c(
+      "#",
+      "# The model holds letters beyond ASCII, so run this script in a UTF-8 locale, for",
+      "# instance with LC_ALL set to C.UTF-8. In a C locale, R cannot read those letters."),
     "# ---------------------------------------------------------------------------",
     "",
     "library(brms)",
@@ -125,7 +134,7 @@
     "# reproduces the design on its own, with no file to read. load_spec() reads it with",
     "# jsonlite, which recovers every number exactly on every build of R, so a coefficient",
     "# the user typed as 0.3 is still exactly 0.3 here.",
-    paste0("spec <- pilotr::load_spec(", .r_raw_string(spec_json(spec)), ")"),
+    paste0("spec <- pilotr::load_spec(", .r_raw_string(embedded), ")"),
     "",
     "# ---- decision rule ----",
     "",
@@ -155,7 +164,9 @@
     "  f <- tempfile()",
     "  on.exit(unlink(f), add = TRUE)",
     '  con <- file(f, open = "wb")      # binary, so the digest does not depend on the platform',
-    '  writeLines(pilotr::spec_json(spec), con, sep = "\\n")',
+    if (identical(embedded, json)) '  writeLines(pilotr::spec_json(spec), con, sep = "\\n")'
+    else c("  # As UTF-8 whatever the locale, so that the digest does not depend on that either.",
+           '  writeLines(pilotr::spec_json(spec), con, sep = "\\n", useBytes = TRUE)'),
     "  close(con)",
     "  unname(tools::md5sum(f))",
     "})",
@@ -255,8 +266,10 @@
     "  # therefore its reciprocal. Both are kept and named, because getting the direction",
     "  # wrong inverts every conclusion below while leaving the numbers looking plausible.",
     '  h <- brms::hypothesis(fit, paste(effect, "= 0"))',
-    "  bf_null   <- h$hypothesis$Evid.Ratio",
-    "  bf_effect <- if (is.finite(bf_null) && bf_null > 0) 1 / bf_null else NA_real_",
+    "  # When zero lies far from every draw, the estimated density there is 0, or slightly",
+    "  # negative through rounding, and the Bayes factor for the effect is then infinite.",
+    "  bf_null   <- max(h$hypothesis$Evid.Ratio, 0)",
+    "  bf_effect <- if (!is.finite(bf_null)) NA_real_ else if (bf_null <= 0) Inf else 1 / bf_null",
     "",
     "  itv <- hdi(post, ci_mass)",
     '  outside <- itv[["lower"]] >  rope || itv[["upper"]] < -rope',
@@ -507,7 +520,8 @@
 #'   which for an interaction lists the parts in the order they first appear in the formula, so
 #'   `cond:age` reaches the script as `age:cond` when the specification lists `age` first. A
 #'   name that is not a fixed coefficient of the design is reported as a warning here, well
-#'   before the emitted script would fail on it.
+#'   before the emitted script would fail on it. A specification with a name that brms cannot
+#'   carry is refused, as by [brms_bridge()].
 #' @param rule The decision rule, a named list with elements `bf` (the Bayes-factor threshold,
 #'   applied in both directions), `rope` (the half-width of the region of practical equivalence,
 #'   on the scale of the model's coefficients) and `ci` (the mass of the highest-density
@@ -530,7 +544,10 @@
 #'   from the directory the parts were saved into.
 #' @param file Optional path. When given, the script is also written there, byte for byte
 #'   with LF line endings and a single trailing newline on every platform, and returned
-#'   invisibly.
+#'   invisibly. The file is UTF-8 whatever the locale, and the embedded specification holds
+#'   letters beyond ASCII as JSON escapes, so the script reads the same labels in a C locale. With
+#'   such letters in the name of a coefficient, a grouping factor or the response, which the model
+#'   has to hold as they are, it runs only in a UTF-8 locale, as its header then says.
 #' @return A length-one character string holding the emitted script, invisibly when `file` is given.
 #'   For `array = "slurm"`, the string holds three banner-separated parts: an R analysis script, a
 #'   bash array wrapper and an R aggregator. The wrapper cannot be submitted as emitted, since its
@@ -616,10 +633,12 @@ generate_design_analysis <- function(spec, focal,
     # Binary, so the script reaches the disk exactly as returned: LF line endings and a
     # single trailing newline on every platform. Text-mode writeLines() writes CRLF on
     # Windows, which turns the slurm part's first line into "#!/bin/bash\r", a shebang no
-    # cluster can execute, and it appends a newline to a string that already ends in one.
+    # cluster can execute, and it appends a newline to a string that already ends in one. The
+    # script is UTF-8 whatever the locale. In a C locale, writeLines() would otherwise write
+    # '<U+00E1>' for an accented letter.
     con <- file(file, open = "wb")
     on.exit(close(con), add = TRUE)
-    writeLines(out, con, sep = "")
+    writeLines(enc2utf8(out), con, sep = "", useBytes = TRUE)
     return(invisible(out))
   }
   out

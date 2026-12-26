@@ -121,6 +121,104 @@ def test_a_specification_with_no_coefficient_for_the_contrast_has_a_true_effect_
     assert 0.0 <= r["power"] <= 1.0
 
 
+def _true_effect(coefficients, predictor=None, contrasts=None):
+    spec = _one_row_per_subject()
+    spec["factors"][0]["contrasts"] = contrasts or {"grp": [-0.5, 0.5]}
+    if predictor:
+        spec["predictors"] = [dict(predictor, varies_by="subject")]
+    spec["fixed"]["coefficients"] = coefficients
+    return power(spec, n_sims=1)["true_effect"]
+
+
+def test_the_true_effect_takes_in_every_coefficient_on_the_factor_at_the_predictors_means():
+    # true_effect was the first contrast's coefficient alone. An interaction with a predictor whose
+    # mean is not 0 was left out, so a design whose true difference is 0.2 was given one of -0.2
+    # and a Type S error of 1, and an effect on a second contrast was given a true value of 0. The
+    # R twin's test-power-design.R holds the same designs and values, in hexadecimal so that both
+    # halves have to return one double.
+    age = {"name": "age", "mean": 40, "sd": 10}
+    two = {"c1": [-0.5, 0.5], "c2": [0, 1]}
+    x = {"name": "x", "mean": 1.3, "sd": 0.7}
+    assert _true_effect({"grp": -0.2, "age": 0.01, "grp:age": 0.01}, age) == 0.2
+    assert _true_effect({"grp": 0.2, "age": 0.01, "age:grp": 0.01}, age) == float.fromhex(
+        "0x1.3333333333334p-1")
+    assert _true_effect({"c1": 0, "c2": 0.8}, contrasts=two) == 0.8
+    assert _true_effect({"c1": 0.3, "c1:c2": 0.8}, contrasts=two) == 0.7
+    # A predictor's mean is 0 unless the specification gives it, and a uniform one's is halfway.
+    assert _true_effect({"grp": 0.3, "grp:x": 5}, {"name": "x"}) == 0.3
+    assert _true_effect({"grp:x": 0.3}, {"name": "x", "dist": "uniform", "min": 2.1,
+                                         "max": 7.3}) == 1.41
+    # A key that repeats a predictor takes the mean of its power, not the power of its mean: here
+    # 1.3^2 + 0.7^2 = 2.18, then 0.4 (1.3^3 + 3 * 1.3 * 0.7^2) = 1.6432 and, for the uniform one,
+    # 0.4 (2.6^4 - 1.1^4) / (4 * 3.7) = 1.1955.
+    assert _true_effect({"grp:x:x": 1}, x) == 2.18
+    assert _true_effect({"x:grp:x:x": 0.4}, x) == float.fromhex("0x1.a4a8c154c9860p+0")
+    assert _true_effect({"x:grp:x:x": 0.4}, {"name": "x", "dist": "uniform", "min": -1.1,
+                                             "max": 2.6}) == float.fromhex("0x1.320c49ba5e356p+0")
+
+
+def test_coefficients_that_cancel_give_a_true_effect_of_zero_without_a_rounding_residue():
+    # The sum could come out as 5.6e-17 where the terms cancel. Type S was then 0.5 and Type M about
+    # 1.3e16, in place of the nan of a null effect. The R twin's test-power-design.R holds the same
+    # designs.
+    x = {"name": "x", "mean": 3, "sd": 1}
+    spec = _one_row_per_subject(n=40)
+    spec["predictors"] = [dict(x, varies_by="subject")]
+    spec["fixed"]["coefficients"] = {"effect": -0.3, "x": 0.1, "effect:x": 0.1}
+    r = power(spec, n_sims=100)
+    assert r["n_significant"] > 0
+    assert r["true_effect"] == 0
+    assert math.isnan(r["type_s"]) and math.isnan(r["type_m"])
+    assert _true_effect({"grp": -0.3, "grp:x": 0.1}, x, {"grp": [0.1, 0.7]}) == 0
+    one = [0, 1]
+    assert _true_effect({"c1": 0.1, "c2": 0.2, "c3": -0.3},
+                        contrasts={"c1": one, "c2": one, "c3": one}) == 0
+    # A small difference is no residue, and neither is one that the contrast gives or one beside a
+    # large coefficient that does not involve the factor.
+    assert _true_effect({"grp": -0.3, "grp:x": 0.1 + 1e-13}, x) == pytest.approx(3e-13, rel=0.01)
+    assert _true_effect({"grp": 0.4}, contrasts={"grp": [1, 1 + 1e-12]}) == pytest.approx(
+        4e-13, rel=0.01)
+    assert _true_effect({"grp": 1e-20}) == 1e-20
+    assert _true_effect({"grp": 1e-9, "x": 1e9}, x) == 1e-9
+
+
+def test_the_estimates_of_an_interacting_factor_average_its_true_effect():
+    spec = _one_row_per_subject()
+    spec["predictors"] = [{"name": "age", "varies_by": "subject", "mean": 40, "sd": 10}]
+    spec["fixed"]["coefficients"] = {"effect": -0.2, "age": 0.01, "effect:age": 0.01}
+    r = power(spec, n_sims=100)
+    assert abs(r["mean_estimate"] - r["true_effect"]) < 0.12
+    assert r["type_s"] < 0.5
+
+
+def test_a_replicate_without_spread_in_either_group_counts():
+    # With a response in whole units and few subjects, a replicate in which each group has one
+    # value is near certain over hundreds of runs. The R twin stopped on it, and every replicate
+    # was lost. Its test-power-design.R holds the same design and values.
+    spec = _one_row_per_subject(n=8, effect=0.7)
+    spec["seed"] = 1
+    spec["fixed"]["intercept"] = 4
+    spec["response"].update(sigma=0.6, round=0)
+    r = power(spec, n_sims=300)
+    assert r["n_significant"] == 88
+    assert r["type_m"] == pytest.approx(1.712662, rel=1e-6)
+    greater = power(spec, n_sims=300, alternative="greater")
+    assert greater["n_significant"] == 128
+    assert greater["type_m"] == pytest.approx(1.590402, rel=1e-6)
+    assert power(spec, n_sims=300, alternative="less")["n_significant"] == 0
+
+    # Two groups with one value each: the difference is certain, and no difference is not
+    # significant. scipy called the second one significant for some values and group sizes, when
+    # the two means differed in their last digit.
+    same = _one_row_per_subject(n=15, effect=0)
+    same["fixed"]["intercept"] = 4.1
+    same["response"].update(sigma=0.005, round=1)
+    assert power(same, n_sims=4)["power"] == 0
+    same["fixed"]["coefficients"]["effect"] = 0.3
+    assert [power(same, n_sims=4, alternative=a)["power"]
+            for a in ("two.sided", "greater", "less")] == [1, 1, 0]
+
+
 def test_power_mixed_tests_a_null_effect_written_as_a_coefficient_of_0():
     # power_mixed() fits the model the specification implies, whose fixed part holds the
     # coefficients the specification lists, as in the R twin. A contrast without a coefficient is

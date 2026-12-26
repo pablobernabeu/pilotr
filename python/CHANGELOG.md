@@ -7,6 +7,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `model_formula` writes a column whose name is not a syntactic R name, such as
+  `I(x^2)`, `log-freq` or `cond2-1`, in backticks, as the R package now does.
+  R read the formula it wrote before as another model, or could not read it.
+  The results of `power_mixed`, which takes the columns by name, do not change.
+- A singular random-effect covariance, such as correlations of 0.8, 0.6 and 0
+  among three terms, is accepted in any unit of measurement. The tolerance for
+  rounding error did not follow the size of the variances, so the same
+  correlations could be accepted with a slope standard deviation of 20 and
+  refused with one of 50. Impossible correlations among standard deviations far
+  below 1, as for amplitudes in volts, could pass, and are now refused. The data
+  of any other specification that was accepted do not change. The releases up to
+  0.4.0 refuse some of the specifications that are now accepted.
+- Random-effect correlations that contradict one another are refused in every
+  case. Beside a correlation of 1 or -1, they could pass, and `simulate` then
+  put another correlation in place of one of them. With 1, 0.5 and -0.5 among
+  three terms, it simulated 0.5 for the -0.5.
+- `true_effect`, `type_s` and `type_m` from `power` take in every coefficient on
+  the factor. An interaction with a predictor whose mean is not 0, or an effect
+  on a second contrast, was left out, so a true difference of 0.2 could be given
+  as -0.2, with a Type S error of 1. Coefficients that cancel give a true effect
+  of 0.
+- `power` no longer counts a replicate as significant when neither group has any
+  spread and the two are equal, as a coarsely rounded response can give. scipy
+  returns a small p-value for some such replicates, and a design without an
+  effect could reach a power of 1.
+- `solve_curve` and `target_n` look for a focal effect past a leading column of
+  swept values called `effect`, as R's `sweep_spec()` writes for a coefficient
+  of that name. They looked among the swept values and stopped.
+- `solve_curve` and `target_n` drop a record that has no rate, as they drop one
+  whose rate is null. R's `jsonlite` leaves a missing rate out of its record, and
+  such a curve stopped them with 'no decision-rate column' or a `KeyError`.
+- `model_data` matches labels such as '1' and '2', '01' and '02' or 'true' and
+  'false' in a data frame that `pandas.read_csv` read as numbers or booleans, by
+  the R package's rule. Their contrast columns were `nan` in every row, without a
+  warning. A column without a single level of its factor now draws one.
+
 ## [0.4.0] - 2026-11-22
 
 ### Upgrading from 0.3.0

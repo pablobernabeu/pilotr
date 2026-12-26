@@ -19,7 +19,8 @@ The largest disagreement measured across the cases below is about 5e-15, so the 
 sits some five orders of magnitude above it, which leaves headroom for a third platform's
 libm without admitting anything a reader could act on. A logic error would show as a
 differing refusal message, a differing column, or a discrepancy many orders of magnitude
-larger, all of which still fail.
+larger, all of which still fail. So does a fault that both engines share when it makes them
+refuse a curve that they should solve, or solve one that they should refuse.
 
 The curves are fixed tables written into this file rather than simulated, so that the check
 tests the solver alone and cannot be disturbed by a change to the generative core.
@@ -92,11 +93,26 @@ CASES = [
                   {"items": 32, "power": 0.80, "n_sims": 300},
                   {"items": 64, "power": 0.93, "n_sims": 300}],
         "target": 0.75, "transform": "log", "level": 0.9}),
+    # A record without a rate, as jsonlite writes a row whose rate is NA.
+    ("rate_left_out", {
+        "curve": [{"n_subject": 4, "n_returned": 0},
+                  {"n_subject": 20, "power": 0.3, "n_returned": 100},
+                  {"n_subject": 40, "power": 0.5, "n_returned": 100},
+                  {"n_subject": 80, "power": 0.75, "n_returned": 100},
+                  {"n_subject": 160, "power": 0.95, "n_returned": 100}],
+        "target": 0.8, "transform": "sqrt", "level": 0.95}),
+    # A sweep of the coefficient called 'effect', whose focal effects are in the other column.
+    ("focal_effect_by_name", {
+        "curve": [{"effect": e, "param": name, "p_meaningful": p, "n_returned": 200}
+                  for e, rate in ((0.2, 0.19), (0.4, 0.45), (0.6, 0.72), (0.8, 0.9))
+                  for name, p in (("effect", rate), ("other", 0.05))],
+        "target": 0.8, "transform": "identity", "level": 0.95, "effect": "effect"}),
 ]
 
 # Inputs that solve_curve() refuses, so that the two engines are checked to refuse the same
 # things with the same words rather than only to agree when they succeed. They cover a selection
-# of its refusals.
+# of its refusals. TEXTS gives words that a refusal has to hold, where a fault could give the same
+# refusal for another reason.
 REFUSALS = [
     ("target_out_of_range", {
         "curve": CASES[0][1]["curve"], "target": 1.2, "transform": "sqrt", "level": 0.95}),
@@ -134,7 +150,11 @@ REFUSALS = [
                   {"n_subject": 20, "effect": "a", "power": 0.5, "n_sims": 100},
                   {"n_subject": 20, "effect": "b", "power": 0.7, "n_sims": 100}],
         "target": 0.5, "transform": "sqrt", "level": 0.95}),
+    ("no_such_focal_effect", {
+        "curve": CASES[-1][1]["curve"], "target": 0.8, "transform": "identity", "level": 0.95,
+        "effect": "cond"}),
 ]
+TEXTS = {"no_such_focal_effect": "It holds: effect, other."}
 
 # The fields compared. The strings have to match exactly; the numbers are compared relatively.
 NUMERIC = ("value", "lo", "hi", "se", "dispersion", "intercept", "slope", "x_min", "x_max",
@@ -147,10 +167,11 @@ src <- args[1]
 for (f in sort(list.files(src, pattern = "[.]R$", full.names = TRUE))) source(f)
 cases <- jsonlite::fromJSON(args[2], simplifyDataFrame = FALSE)
 out <- lapply(cases, function(cs) {
-  curve <- do.call(rbind, lapply(cs$curve, function(row)
-    as.data.frame(row, stringsAsFactors = FALSE)))
+  # Read as a user reads a curve, so that a field left out of a record is NA in its row.
+  curve <- jsonlite::fromJSON(jsonlite::toJSON(cs$curve, auto_unbox = TRUE, digits = NA))
   res <- tryCatch(
-    target_n(curve, target = cs$target, transform = cs$transform, level = cs$level),
+    target_n(curve, target = cs$target, transform = cs$transform, level = cs$level,
+             effect = cs$effect),
     error = function(e) list(error = conditionMessage(e)))
   lapply(res, function(v) if (is.numeric(v)) as.numeric(v) else v)
 })
@@ -178,14 +199,15 @@ def _run_r(cases):
 
 def _python(case):
     try:
-        return target_n(case["curve"], target=case["target"],
-                        transform=case["transform"], level=case["level"])
+        return target_n(case["curve"], target=case["target"], transform=case["transform"],
+                        level=case["level"], effect=case.get("effect"))
     except ValueError as e:
         return {"error": str(e)}
 
 
 def main() -> int:
     cases = CASES + REFUSALS
+    refusals = {name for name, _ in REFUSALS}
     r_out = _run_r(cases)
     failures = 0
     worst = 0.0
@@ -197,12 +219,22 @@ def main() -> int:
             print("%-28s %-10s %s" % (name, "DIFFERS", "one engine refused and the other did not"))
             failures += 1
             continue
+        if ("error" in rr) != (name in refusals):
+            print("%-28s %-10s %s" % (
+                name, "WRONG", "both engines solved an input that they should refuse"
+                if name in refusals else
+                "both engines refused a curve that they should solve: " + rr["error"]))
+            failures += 1
+            continue
         if "error" in rr:
-            same = rr["error"] == pr["error"]
-            print("%-28s %-10s %s" % (name, "ok" if same else "DIFFERS",
-                                      "refusal text identical" if same else
-                                      "R=%s\n%39sPy=%s" % (rr["error"], "", pr["error"])))
-            failures += 0 if same else 1
+            if rr["error"] != pr["error"]:
+                verdict, detail = "DIFFERS", "R=%s\n%39sPy=%s" % (rr["error"], "", pr["error"])
+            elif TEXTS.get(name, "") not in rr["error"]:
+                verdict, detail = "WRONG", "the refusal lacks '%s': %s" % (TEXTS[name], rr["error"])
+            else:
+                verdict, detail = "ok", "refusal text identical"
+            print("%-28s %-10s %s" % (name, verdict, detail))
+            failures += verdict != "ok"
             continue
         worst_here = 0.0
         detail = []

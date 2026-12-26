@@ -5,9 +5,12 @@ Markdown. The two twins must write the same bytes for the same record: a justifi
 a preregistration should not depend on the language that produced it. Every rate in the text, its
 Monte Carlo standard error and its Wilson interval, is computed while rendering, from the count of
 significant replicates and the count behind it, with the functions of mcse.R and mcse.py, which
-return the same doubles for the same counts. Both twins format those doubles with the same format
-strings, through sprintf() in R and the % operator in Python, and both round correctly, so the
-text is required to match exactly, with no tolerance.
+return the same doubles for the same counts. Both twins write those doubles from their exact values
+to the same number of digits, a tie going to the even one, through .num_fixed() and .num_g() in R
+and the % operator in Python, so the text is required to match exactly, with no tolerance. R's own
+sprintf() does not serve, since on Windows it rounds some doubles near a tie the other way. The
+last case below compares the two over every rate out of 400 and of 2,000 and over halves and
+quarters of several sizes, where the ties are.
 
 The records are stored in report_cases.json, not produced by live analyses, so that the check
 tests the renderer alone. A live result depends on its fitter, lme4 in R and statsmodels in
@@ -53,7 +56,18 @@ for (nm in names(cases)) {
   writeBin(charToRaw(enc2utf8(.report_render(cases[[nm]]))), con)
   close(con)
 }
+v <- jsonlite::fromJSON(args[4])
+con <- file(file.path(args[3], "numbers.md"), open = "wb")
+writeLines(c(.num_fixed(v, 3L), .num_fixed(v, 2L), .num_g(v)), con, sep = "\n")
+close(con)
 """
+
+# The numbers written through each format: rates, then values on a tie or near one.
+NUMBERS = ([k / n for n in (400, 2000) for k in range(n + 1)]
+           + [(k + f) * 10.0 ** e for k in (0, 1, 7, 12345, 123456, 999999) for f in (0.25, 0.5)
+              for e in range(-9, 6)]
+           + [k / 2.0 ** j for k in (1, 3, 5, 1999, 65537) for j in range(16)] + [0.0, -0.0325])
+FORMATS = ("%.3f", "%.2f", "%g")
 
 
 def _run_r(out_dir):
@@ -61,8 +75,11 @@ def _run_r(out_dir):
     driver = os.path.join(out_dir, "driver.R")
     with open(driver, "w", encoding="utf-8") as f:
         f.write(R_DRIVER)
+    numbers = os.path.join(out_dir, "numbers.json")
+    with open(numbers, "w", encoding="utf-8") as f:
+        json.dump(NUMBERS, f)
     src = os.path.join(ROOT, "r", "pilotr", "R")
-    proc = subprocess.run([RSCRIPT, "--vanilla", driver, src, CASES, out_dir],
+    proc = subprocess.run([RSCRIPT, "--vanilla", driver, src, CASES, out_dir, numbers],
                           capture_output=True, text=True, encoding="utf-8", errors="replace")
     if proc.returncode != 0:
         raise SystemExit("the R driver failed:\n" + proc.stderr)
@@ -85,10 +102,12 @@ def main() -> int:
     print("-" * 92)
     with tempfile.TemporaryDirectory() as tmp:
         _run_r(tmp)
-        for name, record in cases.items():
+        texts = {name: _render(record) for name, record in cases.items()}
+        texts["numbers"] = "".join("%s\n" % (fmt % v) for fmt in FORMATS for v in NUMBERS)
+        for name, text in texts.items():
             with open(os.path.join(tmp, name + ".md"), "rb") as f:
                 r_bytes = f.read()
-            py_bytes = _render(record).encode("utf-8")
+            py_bytes = text.encode("utf-8")
             if r_bytes == py_bytes:
                 print("%-28s %-10s %d bytes identical" % (name, "ok", len(r_bytes)))
                 continue
@@ -96,7 +115,7 @@ def main() -> int:
             print("%-28s %-10s %s" % (name, "DIFFERS",
                                       _first_difference(r_bytes.decode("utf-8", "replace"),
                                                         py_bytes.decode("utf-8"))))
-    print("\n%d of %d cases failed" % (failures, len(cases)))
+    print("\n%d of %d cases failed" % (failures, len(texts)))
     return 1 if failures else 0
 
 

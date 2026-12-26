@@ -133,6 +133,57 @@ def _two_group_size_refusal(spec):
     return ("The power backend needs at least 2 %ss at each level of the between factor." % unit)
 
 
+def _predictor_moment(p, k):
+    """The mean of ``x ** k`` for a continuous predictor x as `_simulate` draws it.
+
+    By recursion over the powers. For k = 1, it is the predictor's mean. Mirrors
+    ``.predictor_moment()`` in power.R, operation for operation, so that the twins return the same
+    double.
+    """
+    if p.get("dist") == "uniform":
+        lo, hi = float(p["min"]), float(p["max"])
+        s = pw = 1.0  # the sum of lo^i * hi^(j - i) over i, and hi^j
+        for _ in range(k):
+            pw = pw * hi
+            s = s * lo + pw
+        return s / (k + 1)
+    m, sd = float(p.get("mean", 0)), float(p.get("sd", 1))
+    v = sd * sd
+    before, now = 0.0, 1.0
+    for j in range(1, k + 1):
+        before, now = now, m * now + (j - 1) * v * before
+    return now
+
+
+def _two_group_difference(spec, contrasts):
+    """The mean of the factor's second level minus that of its first, as the coefficients imply it.
+
+    Every coefficient counts, not only that of one contrast, since the factor may have several and
+    an interaction moves the difference by its coefficient times the mean of the predictor.
+    Predictors are drawn independently, so the mean of a product of different ones is the product
+    of their means. A coefficient that does not involve the factor adds 0, and with no coefficient
+    at all, as in ``{}``, the difference is 0. Terms that cancel can leave a rounding residue such
+    as 5.6e-17, by which Type M would be divided, so a sum within a few units of rounding of its
+    terms is 0. `size` holds the sum of their absolute values. Mirrors ``.two_group_difference()``
+    in power.R, in the same order.
+    """
+    predictors = {p["name"]: p for p in spec.get("predictors") or []}
+    difference = size = 0.0
+    for key, beta in spec["fixed"]["coefficients"].items():
+        parts = key.split(":")
+        lower = upper = 1.0
+        for i, part in enumerate(parts):
+            if part in contrasts:
+                lower, upper = lower * contrasts[part][0], upper * contrasts[part][1]
+            elif part not in parts[:i]:
+                m = _predictor_moment(predictors[part], parts.count(part))
+                lower, upper = lower * m, upper * m
+        if upper != lower:
+            difference = difference + beta * (upper - lower)
+            size = size + abs(beta) * (abs(upper) + abs(lower))
+    return 0.0 if abs(difference) <= 8 * 2.0 ** -52 * size else difference
+
+
 def _power_replicate(seed, spec, fname, lev0, lev1, yname, alternative="two.sided"):
     """One two-group replicate: simulate at `seed`, t-test, return (estimate, p-value).
 
@@ -146,9 +197,28 @@ def _power_replicate(seed, spec, fname, lev0, lev1, yname, alternative="two.side
     d = _simulate(dict(spec, seed=seed))
     g0 = [r[yname] for r in d.rows if r[fname] == lev0]
     g1 = [r[yname] for r in d.rows if r[fname] == lev1]
-    t = stats.ttest_ind(g1, g0, equal_var=True,
-                        alternative="two-sided" if alternative == "two.sided" else alternative)
-    return statistics.mean(g1) - statistics.mean(g0), t.pvalue
+    if min(g0) == max(g0) and min(g1) == max(g1):
+        p = _constant_groups_p(g1[0] - g0[0], alternative)
+    else:
+        p = stats.ttest_ind(
+            g1, g0, equal_var=True,
+            alternative="two-sided" if alternative == "two.sided" else alternative).pvalue
+    return statistics.mean(g1) - statistics.mean(g0), p
+
+
+def _constant_groups_p(difference, alternative):
+    """The p-value when neither group varies, as a rounded response in small groups can give.
+
+    It is the limit as the spread goes to 0. t is infinite when the groups differ, and it is
+    undefined, hence nan and not significant, when they do not. scipy's answer depends on how the
+    means are rounded, and R's ``t.test()`` stops on such data. Mirrors ``.constant_groups_p()``
+    in power.R.
+    """
+    if difference == 0:
+        return math.nan
+    if alternative == "two.sided" or (alternative == "greater") == (difference > 0):
+        return 0.0
+    return 1.0
 
 
 def power(spec, n_sims=1000, alpha=0.05, workers=1, alternative="two.sided"):
@@ -172,6 +242,10 @@ def power(spec, n_sims=1000, alpha=0.05, workers=1, alternative="two.sided"):
     subjects are split into two blocks in level order, and the second level holds ``N // 2``.
     With one subject at a level, the pooled variance rests on the other level alone, and with one
     at each it has no degree of freedom at all.
+
+    A rounded response can leave a small group without spread. When neither group has any, the t
+    statistic is taken as infinite if the groups differ, and the replicate as not significant if
+    they do not.
 
     A directional prediction calls for a one-sided test, which `alternative` selects. The
     estimate is the mean of the second level minus that of the first, whose true value is
@@ -219,8 +293,14 @@ def power(spec, n_sims=1000, alpha=0.05, workers=1, alternative="two.sided"):
         zero, as in a null condition: neither is defined without a true value to compare
         against, and Type M divides by it. Their interval and standard error are `nan` then too,
         and `type_m_mcse` is also `nan` when a single replicate reached significance, since a
-        standard deviation needs two. A specification with no coefficient for the factor's
-        contrast has a true effect of 0.
+        standard deviation needs two.
+
+        `true_effect` is the difference between the levels that the coefficients imply. It sums
+        every coefficient on a contrast of the factor, and in an interaction with a continuous
+        predictor the coefficient is multiplied by the predictor's mean. With ``group`` coded -0.5
+        and 0.5 and ``age`` drawn with a mean of 40, coefficients of -0.2 for ``group`` and 0.01
+        for ``group:age`` give 0.2. Without such a coefficient, or when the terms cancel, the true
+        effect is 0.
 
         Only the significant replicates inform Type S and Type M, and they are often few. Type S
         comes with a Wilson interval, since its standard error is zero whenever no sign is wrong.
@@ -269,10 +349,7 @@ def _power_impl(spec, n_sims, alpha, executor, alternative="two.sided"):
     factor = next(f for f in spec["factors"] if f.get("between"))
     fname = factor["name"]
     lev0, lev1 = factor["levels"]
-    col, vals = next(iter(factor["contrasts"].items()))
-    # A specification may leave the contrast out of `coefficients`, `{}` included, and the
-    # simulator then generates no effect, so the true effect is 0.
-    true_effect = spec["fixed"]["coefficients"].get(col, 0.0) * (vals[1] - vals[0])
+    true_effect = _two_group_difference(spec, factor["contrasts"])
     yname = spec["response"]["name"]
 
     base_seed = spec["seed"]

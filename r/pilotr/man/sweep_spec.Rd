@@ -87,7 +87,9 @@ effect, sweep its own coefficient. For example,
 \code{sweep_spec(spec, "fixed$coefficients$cond", c(0, 0.02, 0.04), power_mixed)} keeps the other
 coefficients and names the leading column \code{cond}, so
 \code{solve_curve(curve, target = 0.8, effect = "cond", transform = "identity")} returns the
-minimum detectable effect.
+minimum detectable effect. The coefficient that \code{\link[=build_spec]{build_spec()}} writes is called \code{effect}, as is
+the column of focal effects from \code{\link[=power_mixed]{power_mixed()}}. \code{\link[=solve_curve]{solve_curve()}} tells the two apart, but
+\code{curve$effect} is then the swept value, and \code{.name = "size"} gives it a name of its own.
 }
 \examples{
 \donttest{

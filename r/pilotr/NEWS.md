@@ -1,3 +1,137 @@
+# pilotr (development version)
+
+## Fixes
+
+* `spec_from_model()` carries over a singular pilot fit whose correlation is
+  estimated at 1 or -1, where lme4's rounding error could put the estimate just
+  beyond 1 and the call then stopped with an invalid specification.
+
+* A singular random-effect covariance, such as correlations of 0.8, 0.6 and 0
+  among three terms, is accepted in any unit of measurement. The tolerance for
+  rounding error did not follow the size of the variances, so the same
+  correlations could be accepted with a slope standard deviation of 20 and
+  refused with one of 50. Impossible correlations among standard deviations far
+  below 1, as for amplitudes in volts, could pass, and are now refused. The data
+  of any other specification that was accepted do not change. The releases up to
+  0.4.0 refuse some of the specifications that are now accepted.
+
+* Random-effect correlations that contradict one another are refused in every
+  case. Beside a correlation of 1 or -1, they could pass, and `simulate_design()`
+  then put another correlation in place of one of them. With 1, 0.5 and -0.5
+  among three terms, it simulated 0.5 for the -0.5.
+
+* `build_spec()` warns when a Gaussian or ex-Gaussian response has a residual
+  standard deviation below 0.0001, as an amplitude in volts has. The response is
+  recorded to four decimals, so every simulated value was 0 and power was 0,
+  with no message.
+
+* `spec_from_model()` refuses a fit with prior weights or an offset, saying how
+  to refit the model, where it ignored both, so that `sigma` or the intercept
+  of the specification was wrong and an offset could become a predictor.
+
+* `spec_from_model()` no longer reads a transformed response such as `log(rt)`
+  as a predictor of its own, and it accepts a nested term such as
+  `(1 | site/subject)`, whose variable `subject` it read as a design column, so
+  that the call stopped or gained a spurious factor or predictor.
+
+* `spec_from_model()` keeps a grouping factor named `item` as the items, as
+  documented, where one with more levels than the participants became the
+  subjects and the participants the items. A nested factor that holds the name
+  `item` or `subject`, as in `(1 | set/item)`, counts as that unit too, and
+  participants nested in items, as in `(1 | item/participant)`, stay the
+  subjects.
+
+* `spec_from_model()` refuses a random term that divides the units beside a term
+  for the units themselves, such as `(1 | subject:cond)` or `(1 | subject:item)`
+  beside `(1 | subject)`, and proposes a random slope where one holds the same
+  variation. It recorded the term as groups of whole subjects, or took its
+  groups for the subjects, so that power could be far too high. Where
+  `(1 | subject:cond)` is the only term for the subjects, a warning says that
+  its groups are taken as the subjects and `cond` as varying between them. Both
+  messages also find a condition that the fixed effects hold as `factor(cond)`
+  or as a contrast column.
+
+* `spec_from_model()` reads the contrasts a model was fitted with, including
+  those given by the `contrasts` argument or option. It read the coding of the
+  data column, so a 0/1 factor fitted with `contr.sum` came back with half its
+  effect and the opposite sign, and other factors stopped the call. The argument
+  leaves random slopes with the coding of the column, so a factor whose slope is
+  coded differently is refused, with advice to set the coding on the column.
+
+* `spec_from_model()` carries the repeated trials of a pilot whose model has no
+  random effects of items, as an item unit that counts the trials in each cell.
+  It dropped them without a word, so a pilot of 20 trials per subject and
+  condition came back with one and power was far too low. Where a specification
+  cannot hold the trials, as when the model has items, and so has fewer
+  observations than the pilot, a warning says that they are not carried and how
+  to plan them.
+
+* `model_formula()` writes a column whose name is not a syntactic R name, such as
+  `I(x^2)`, `log-freq` or `cond2-1`, in backticks, and `power_mixed()` and
+  `precision_design()` find its coefficient in the fit. The formula was read as
+  an expression. A column `I(x^2)` was computed from `x`, so its power came out
+  at the alpha level, and other such names stopped the call or left every result
+  `NA`.
+
+* `model_data()` matches labels such as 'T' and 'F', '1.0' and '2.0' or '01' and
+  '02' in a data frame that `read.csv()` read as booleans or numbers, by the same
+  rule as the Python package. Their contrast columns were `NA` in every row,
+  without a warning. A column without a single level of its factor now draws one.
+
+* `brms_bridge()` and `generate_design_analysis()` refuse a specification in
+  which a column of the model, a grouping factor or the response has a name that
+  is not a syntactic R name, and list the names to change. brms cannot carry
+  them, and the emitted code did not parse or described another model.
+
+* `spec_from_model()` reads a pilot whose formula has a column in backticks,
+  such as `log-freq`, where it stopped with an invalid specification.
+
+* `brms_bridge()` and `generate_design_analysis()` accept a coefficient whose
+  name has a letter beyond ASCII, such as `condición`, on which they stopped
+  with an error about the character encoding.
+
+* The script from `generate_design_analysis()` records an infinite Bayes factor
+  for the effect when the posterior density at zero is estimated as 0 or less.
+  It recorded `NA` and the verdict 'inconclusive' in such replicates, which have
+  the strongest evidence for the effect, so `p_supported` came out too low.
+
+* `true_effect`, `type_s` and `type_m` from `power_design()` take in every
+  coefficient on the factor. An interaction with a predictor whose mean is not
+  0, or an effect on a second contrast, was left out, so a true difference of
+  0.2 could be given as -0.2, with a Type S error of 1. Coefficients that cancel
+  give a true effect of 0.
+
+* `power_design()` counts a replicate in which neither group has any spread, as
+  a rounded response in small groups can give. One such replicate stopped the
+  whole run with 'data are essentially constant'. It is significant when the two
+  groups differ and not when they are equal.
+
+* `calibrate_response(tune = "all")` raises `round` when it shrinks a Gaussian or
+  ex-Gaussian response. A reaction time recorded to whole milliseconds and
+  calibrated to a variance of 1 was rounded to whole standard deviations, which
+  halved the power of the design.
+
+* `solve_curve()` finds the focal effect of a curve that `sweep_spec()` swept
+  over the coefficient called `effect`, the name `build_spec()` gives it. The
+  swept values then have the name of the column of focal effects, and the call
+  that the help page recommends stopped with 'no focal effect named'.
+
+* The scripts from `generate_design_analysis()` and `generate_r_script()` keep
+  accented labels in every locale. In a C locale, as in many batch jobs, the
+  saved script held '<U+00E1>' for an accented letter, and a script saved
+  elsewhere was misread, so the data had other labels. A script whose model has
+  such letters in its names says in its header that it needs a UTF-8 locale.
+
+* The no-code app reads a pasted specification and writes its downloads, the data
+  included, as UTF-8 in every locale. For the same reason, the examples save a
+  specification with `writeLines(spec_json(spec), file, useBytes = TRUE)` and a
+  report with `writeLines(enc2utf8(report), file, sep = "", useBytes = TRUE)`.
+
+* `power_report()` gives the same decimals on Windows as on other systems and in
+  Python. A rate that lies just above a tie, such as 13 of 400, was written as
+  0.032 there and as 0.033 elsewhere. The numbers in the messages that both
+  packages share follow the same rule.
+
 # pilotr 0.4.0
 
 ## Upgrading from the previous release (0.3.1)

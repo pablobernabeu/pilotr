@@ -52,6 +52,59 @@
        paste(sprintf("'%s'", class(fit)), collapse = ", "), ".", hint, call. = FALSE)
 }
 
+# Refuse a fit with prior weights or an offset, for which a specification has no field.
+#
+# lme4 gives an observation of weight w the residual variance sigma^2 / w, so the residual standard
+# deviation of a weighted fit is that of an observation of weight 1. Taken as it stands, it would
+# put the wrong noise into every simulated observation. An offset is a part of the response that
+# the fixed effects leave out, so the intercept taken from such a fit would be short by it. Weights
+# of 1 and an offset of 0 are what lme4 records for a fit with neither. weights() pads a fit made
+# with na.exclude with NA, which says nothing about its weights.
+.refuse_weights_and_offset <- function(fit) {
+  if (any(stats::weights(fit) != 1, na.rm = TRUE))
+    stop("spec_from_model() cannot carry the prior weights of this fit, since a specification has ",
+         "no field for them. Refit the model without weights, on the single observations if each ",
+         "row is a mean of several.", call. = FALSE)
+  if (any(lme4::getME(fit, "offset") != 0))
+    stop("spec_from_model() cannot carry the offset of this fit, since a specification has no ",
+         "field for one. Subtract the offset from the response and refit the model, which gives ",
+         "the same estimates.", call. = FALSE)
+}
+
+# The random-effects terms of a model formula, which are its `|` and `||` calls. lme4::findbars()
+# gives them too, but it warns from lme4 1.1-38, as .has_bars() notes.
+.random_terms <- function(x) {
+  if (!is.call(x)) return(list())
+  if (identical(x[[1L]], as.name("|")) || identical(x[[1L]], as.name("||"))) return(list(x))
+  unlist(lapply(as.list(x)[-1L], .random_terms), recursive = FALSE)
+}
+
+# The variables of a fit's formula by the part they play, each named as model.frame() names its
+# column. `slopes` holds those of the random slopes, `design` those and the variables of the fixed
+# effects, and `grouping` those of the grouping factors, such as 'site' and 'subject' for
+# (1 | site/subject). A variable can be in several, as 'site' is when it has a fixed effect too.
+# `written` gives the variables of `design` as a formula writes them, with backticks where needed
+# and parentheses round a comparison such as (cond == "b").
+.formula_variables <- function(fit) {
+  compares <- lapply(c("==", "!=", "<", ">", "<=", ">=", "!", "&", "&&", "|", "||"), as.name)
+  write <- function(v) {
+    text <- deparse1(v, backtick = TRUE)
+    if (is.call(v) && list(v[[1L]]) %in% compares) paste0("(", text, ")") else text
+  }
+  vars <- function(side, text = deparse1) {
+    tt <- stats::terms(stats::as.formula(call("~", side)), allowDotAsName = TRUE)
+    vapply(as.list(attr(tt, "variables"))[-1L], text, character(1))
+  }
+  random <- .random_terms(stats::formula(fit)[[3L]])
+  sides <- function(i, ...) unlist(lapply(random, function(term) vars(term[[i]], ...)))
+  slopes <- unique(sides(2L))
+  fixed <- stats::formula(fit, fixed.only = TRUE)[[3L]]
+  design <- unique(c(vars(fixed), slopes))
+  written <- unique(c(vars(fixed, write), sides(2L, write)))
+  list(design = design, written = stats::setNames(written, design), slopes = slopes,
+       grouping = unique(sides(3L)))
+}
+
 # Every way `cn` could be split at its underscores into two or more parts, finest split first.
 #
 # model_data() writes an interaction key "a:b" as a product column "a_b", so recovering the key
@@ -100,9 +153,10 @@
 # A fitted-model term name written in the specification's key convention.
 #
 # lme4 already writes an interaction between two model-frame columns as "a:b", which is what a
-# specification uses, so the only work is to expand any product column back into its components
-# and to rename the intercept. The expansion repeats because a product column may itself have a
-# product column among its parts.
+# specification uses, so the only work is to expand any product column back into its components,
+# to take off the backticks round a column whose name is not syntactic and to rename the
+# intercept. `products` holds the replacements for both. The expansion repeats because a product
+# column may itself have a product column among its parts.
 .spec_key <- function(term, products) {
   if (identical(term, "(Intercept)")) return("intercept")
   parts <- strsplit(term, ":", fixed = TRUE)[[1]]
@@ -156,6 +210,43 @@
   all(n_levels(pair) == 1L) && all(n_levels(subj) >= 2L) && all(n_levels(item) >= 2L)
 }
 
+# The cell of the design that each of the pilot's rows falls in, `columns` being the units and the
+# factors that vary within them. A specification simulates one row per cell.
+.row_cells <- function(columns)
+  do.call(paste, lapply(unname(columns), function(v) match(v, unique(v))))
+
+# The message saying how the repeated trials of a pilot without random items were carried over, as
+# `trials` in each cell. The counts per cell, `counts`, are reported when they differ, since a
+# specification gives every cell as many trials.
+.trials_message <- function(per_subject, trials, n_cells, counts) {
+  paste0("spec_from_model() found about ", .sig3(per_subject), " observations per subject, so ",
+         "units.item carries ", trials, " trials for each",
+         if (n_cells > 1) paste0(" of the ", n_cells, " cells of the within factors"),
+         if (min(counts) < max(counts))
+           paste0(", as many in each, where the pilot's cells held from ", min(counts), " to ",
+                  max(counts)),
+         ". The pilot's model has no random effects of items, and neither have these trials.")
+}
+
+# The warning for repeated trials that the specification does not carry, a warning because the power
+# computed from it is too low and nothing downstream would show it. `items` says whether the model
+# has items and `taken` whether it uses the name 'item' for something else. Averaging keeps the
+# precision of the pilot, since the residual variance of a mean is that of one trial divided by
+# their number. It would lose a predictor that changes within a cell (`varying`).
+.trials_warning <- function(counts, items, taken, varying) {
+  paste0("spec_from_model(): the pilot holds several observations per cell of its design (",
+         sum(counts), " observations in ", length(counts), " cells), but the returned ",
+         "specification simulates one, so the power computed from it is too low.",
+         if (items) " A specification has no field for repeated trials of an item.",
+         if (taken)
+           paste0(" A specification holds repeated trials as units named 'item', a name that the ",
+                  "pilot's model uses already. To plan them, rename 'item' in the pilot's data, ",
+                  "refit the model and call spec_from_model() again.")
+         else if (!varying)
+           paste0(" To plan the pilot's observations, average those of each cell in its data, so ",
+                  "that each row holds a mean, and refit the model."))
+}
+
 # One value of `v` per level of `g`, for a unit-level variable whose moments are wanted per
 # unit. Averaging over rows would weight a unit by how many rows it contributed,
 # which distorts the mean and the standard deviation of an unbalanced design.
@@ -175,6 +266,210 @@
 # finer grouping and belongs in an extra `random` entry with its own `over` and `n`.
 .groups_crossed <- function(a, b) !.group_nested_in(a, b) && !.group_nested_in(b, a)
 
+# The variables that a grouping factor joins, as 'subject' and 'cond' for 'subject:cond'. The name
+# is read as R code, since lme4 writes a variable in backticks when its name is not syntactic, and
+# some versions put parentheses round the outer factors, as in 'subject:(class:school)'.
+.group_parts <- function(g) {
+  parts <- function(x) {
+    joined <- is.call(x) && (identical(x[[1L]], as.name(":")) || identical(x[[1L]], as.name("(")))
+    if (joined) unlist(lapply(as.list(x)[-1L], parts)) else deparse1(x)
+  }
+  if (!grepl(":", g, fixed = TRUE)) return(g)
+  parts(tryCatch(str2lang(g), error = function(e) as.name(g)))
+}
+
+# How many separate effects the columns `cols` of the data frame `values` can hold, the intercept
+# included: the rank of their design matrix, for their sum or with all their interactions.
+.effects_held <- function(values, cols, crossed = FALSE) {
+  x <- unique(values[cols])
+  x[] <- lapply(x, function(v) if (is.numeric(v)) (v - mean(v)) / max(abs(v - mean(v))) else v)
+  names(x) <- paste0("v", seq_along(x))
+  qr(stats::model.matrix(stats::reformulate(paste(names(x), collapse = if (crossed) "*" else "+")),
+                         x))$rank
+}
+
+# The variables of the grouping factors that stand for variables of the design, each with the
+# names of the design's `columns` in the model frame and the random slope that holds as much
+# variation as the grouping variable, as a formula writes it (`slope`).
+#
+# A variable of the design stands for itself. The condition can also be `cond` in the grouping
+# factor and its contrast column `effect` or `factor(cond)` in the fixed effects, so a variable
+# stands for the design columns that hold one value for each of its values when their effects
+# tell all of these values apart. Two contrast columns do so for three conditions, and for the
+# four cells of a 2 x 2 design together with their interaction. A trend over five sessions does
+# not, and the sessions of each subject are then units like any other. The variable with the most
+# values in its grouping factor is what identifies the units, even when a covariate such as their
+# age has a value for each of them, and a variable with a random term of its own groups them.
+.design_parts <- function(gnames, mf, written) {
+  joined <- Filter(function(p) length(p) > 1L, lapply(gnames, .group_parts))
+  parts <- unique(unlist(joined))
+  own <- intersect(parts, names(written))
+  size <- function(p) length(unique(mf[[p]]))
+  identifiers <- unlist(lapply(joined, function(p) {
+    p <- setdiff(p, own)
+    if (all(p %in% names(mf))) p[which.max(vapply(p, size, integer(1)))]
+  }))
+  # scale() gives a matrix of one column.
+  single <- Filter(function(d) NCOL(mf[[d]]) == 1L && length(unique(as.vector(mf[[d]]))) > 1L,
+                   intersect(names(written), names(mf)))
+  values <- as.data.frame(lapply(stats::setNames(nm = single), function(d) as.vector(mf[[d]])),
+                          optional = TRUE)
+  slope <- function(p, columns) {
+    held <- character(0)
+    n <- 1L
+    for (d in columns) {
+      more <- .effects_held(values, c(held, d))
+      if (more > n) held <- c(held, d)
+      n <- max(n, more)
+      if (n == size(p)) return(list(columns = held, slope = paste(written[held], collapse = " + ")))
+    }
+    cells <- vapply(values[held], function(v) if (is.numeric(v)) 2 else length(unique(v)),
+                    numeric(1))
+    if (length(held) > 1L && prod(cells) <= 1000 &&
+          .effects_held(values, held, crossed = TRUE) == size(p))
+      list(columns = held, slope = paste(written[held], collapse = " * "))
+  }
+  out <- list()
+  for (p in own) {
+    found <- if (p %in% single) slope(p, p)
+    out[[p]] <- if (is.null(found)) list(columns = p, slope = paste0("factor(", written[[p]], ")"))
+                else found
+  }
+  for (p in setdiff(intersect(parts, names(mf)), c(own, gnames, identifiers)))
+    out[[p]] <- slope(p, Filter(function(d) .constant_within(values[[d]], mf[[p]]), single))
+  out
+}
+
+# The random slope of the design variables `by` over the groups that the variables `id` form, as a
+# formula holds it, such as (1 + cond | subject). `by` is a part of what .design_parts() returns.
+.slope_term <- function(by, id) {
+  slopes <- vapply(by, function(b) b[["slope"]], character(1))
+  if (length(by) > 1L) {
+    joint <- lengths(lapply(by, function(b) b[["columns"]])) > 1L
+    slopes[joint] <- paste0("(", slopes[joint], ")")
+  }
+  sprintf("(1 + %s | %s)", paste(slopes, collapse = " * "), paste(.quoted(id), collapse = ":"))
+}
+
+# The other grouping factors that `g` divides by its remaining variables, as 'subject:cond' divides
+# 'subject' by 'cond'.
+.divided_groups <- function(g, gnames) {
+  parts <- .group_parts(g)
+  Filter(function(h) length(.group_parts(h)) < length(parts) && all(.group_parts(h) %in% parts),
+         gnames)
+}
+
+# Whether `g` only divides other grouping factors, by a variable of the design as 'subject:cond'
+# does or by one another as 'subject:item' does. It often has the most levels, but its groups are
+# parts of units and not units. 'site:subject' beside 'site' is another matter when 'subject' is
+# not in the design, since it is then the one factor that tells the subjects apart.
+.divides_only <- function(g, gnames, design) {
+  divided <- .divided_groups(g, gnames)
+  length(divided) > 0L && all(.group_parts(g) %in% c(.group_parts(paste(divided, collapse = ":")),
+                                                     design))
+}
+
+# Refuse the random effects of a grouping factor whose groups hold neither whole subjects nor whole
+# items. An additional grouping factor sorts subjects or items into groups, so that each unit takes
+# one draw on all of its rows. An effect of each subject in each condition was recorded in that
+# way, which removed the variation of the condition effect between subjects and overstated power.
+# Where the term divides a grouping factor by variables of the design, a random slope of that
+# factor holds the same variation and more, so the message proposes it. The factor is one of the
+# others, or the one that stands for the unit, as 'subject:site' does beside 'subject:cond'.
+.refuse_divided_units <- function(g, gnames, coded, unit_group, flist) {
+  slope_over <- function(h) {
+    parts <- .group_parts(h)
+    by <- setdiff(.group_parts(g), parts)
+    if (length(by) && any(parts %in% .group_parts(g)) && all(by %in% names(coded)) &&
+          .group_nested_in(flist[[g]], flist[[h]])) .slope_term(coded[by], parts)
+  }
+  slope <- NULL
+  for (h in c(rev(.divided_groups(g, gnames)), unit_group))
+    if (is.null(slope)) slope <- slope_over(h)
+  stop("spec_from_model() cannot carry the random effects of '", g, "', whose groups ",
+       if ("item" %in% names(unit_group)) "hold neither whole subjects nor whole items"
+       else "do not hold whole subjects",
+       ", since a specification has no field for them. Refit the model ",
+       if (is.null(slope)) "without this term."
+       else paste0("with a random slope in place of this term, ", slope, "."), call. = FALSE)
+}
+
+# The grouping factors that play the subjects and the items, as c(subject = , item = ), the latter
+# left out when no factor can. `by_size` lists the candidates, the one with the most levels first.
+#
+# The factors named 'subject' and 'item' are those units. A nested factor has the name among its
+# variables, as 'subject:site' for (1 | site/subject), and it stands for the unit when no factor has
+# the name itself. Of several, the one with the fewest groups does, since the others divide it. A
+# factor that joins both units, such as 'subject:item', stands for neither by name. Without these
+# names, the largest factor is the subjects and the next one that crosses it the items.
+#
+# A factor with the name of the items stays the items, however many levels it has, as long as
+# another one can be the subjects. That is a factor that crosses the items or, failing that, one
+# nested in them, as when each subject met one item, also in (1 | item/participant). The first of
+# them that leaves every other factor with whole subjects or whole items is taken, since a
+# specification can then hold the model. A factor that sorts the items into groups is not a
+# candidate. When there is none, as in a by-item model, the items take the subjects' place.
+.unit_groups <- function(by_size, flist) {
+  holds <- function(unit) vapply(by_size, function(g) unit %in% .group_parts(g), logical(1))
+  own <- list(subject = by_size[holds("subject") & !holds("item")],
+              item = by_size[holds("item") & !holds("subject")])
+  free <- setdiff(by_size, unlist(own))
+  named <- function(unit) if (unit %in% by_size) unit else utils::tail(own[[unit]], 1L)
+  sorts <- function(g, h) .group_nested_in(flist[[h]], flist[[g]])
+  subj <- named("subject")
+  itm <- named("item")
+  if (!length(subj) && length(itm)) {
+    others <- Filter(function(h) !sorts(h, itm), setdiff(by_size, itm))
+    nested <- vapply(others, function(h) sorts(itm, h), logical(1))
+    others <- c(others[!nested], others[nested])
+    fits <- function(h) all(vapply(setdiff(by_size, c(h, itm)),
+                                   function(g) sorts(g, h) || sorts(g, itm), logical(1)))
+    subj <- c(Filter(fits, others), others, itm)[[1L]]
+    itm <- setdiff(itm, subj)
+  } else if (!length(subj)) subj <- free[[1L]]
+  if (!length(itm) && !subj %in% own$item)
+    itm <- utils::head(Filter(function(h) .groups_crossed(flist[[subj]], flist[[h]]), free), 1L)
+  c(subject = subj, item = itm)
+}
+
+# The warning for a unit that may have been read as several, one for each value of a design
+# variable, or NULL. `unit_group` names the grouping factors taken as the units, and `coded` comes
+# from .design_parts().
+#
+# (1 | subject:cond) without (1 | subject) beside it groups the rows as (1 | group:number) does when
+# the subjects of each group are numbered from 1, and the fit does not say which was meant. In the
+# first case, 24 subjects who each saw both conditions come back as 48 who saw one, which nothing
+# downstream would show.
+.split_unit_warning <- function(unit, unit_group, flist, mf, coded) {
+  g <- unit_group[[unit]]
+  parts <- .group_parts(g)
+  id <- setdiff(parts, names(coded))
+  by <- coded[intersect(parts, names(coded))]
+  if (!length(id) || !length(by) || !all(parts %in% names(mf))) return(NULL)
+  varying <- function(x, g) x[!vapply(mf[x], .constant_within, logical(1), g = g)]
+  each <- interaction(mf[id], drop = TRUE)
+  by <- by[names(by) %in% varying(names(by), each)]
+  if (!length(by)) return(NULL)
+  columns <- unlist(lapply(by, function(b) b[["columns"]]), use.names = FALSE)
+  # A variable that holds one value within each subject is placed between the subjects, also when it
+  # splits the items.
+  between <- if (unit == "subject") columns
+             else varying(columns, flist[[unit_group[["subject"]]]])
+  units <- paste0(unit, "s")
+  listed <- .name_list(sprintf("'%s'", columns))
+  paste0("spec_from_model() took the ", nlevels(flist[[g]]), " groups of '", g, "' as the ", units,
+         if (length(between))
+           paste0(", so ", .name_list(sprintf("'%s'", between)),
+                  if (length(between) == 1L) " varies" else " vary", " between ", units,
+                  " in the returned specification"),
+         ". The same values of '", paste(id, collapse = ":"), "' occur with several values of ",
+         listed, ". If they are the same ", units, ", the pilot had ", nlevels(each), " ", units,
+         ", and ", listed, " varied within them. The model then needs the random slope ",
+         .slope_term(by, id), " in place of this term. If the numbering starts again with each ",
+         "value of ", listed, ", the reading is right, and ", units, " numbered without repeats ",
+         "avoid this warning.")
+}
+
 # A name not already taken by a model-frame column, a grouping factor or an earlier factor.
 .unique_name <- function(nm, used) {
   while (nm %in% used) nm <- paste0(nm, "_")
@@ -189,6 +484,46 @@
 .level_label <- function(z) {
   s <- .shortest_double(z)
   if (is.null(s)) format(z) else s
+}
+
+# Whether the `contrasts` argument of the fit's call named the factor `cn`. The argument is
+# evaluated where the formula was written. One that no longer can be may have named the factor, so
+# it counts as if it had.
+.in_contrasts_argument <- function(cn, fit) {
+  arg <- stats::getCall(fit)$contrasts
+  !is.null(arg) && cn %in% tryCatch(names(eval(arg, environment(stats::formula(fit)))),
+                                    error = function(e) cn)
+}
+
+# The contrast matrix of the factor `f`, the model-frame column `cn`, as the fit used it.
+#
+# The fit keeps the coding of its fixed effects beside their design matrix, as the name of a
+# contrast function or as a matrix. The column carries one only when its owner set it there. A
+# coding given by the `contrasts` argument, or by the option of that name, is therefore missing
+# from it, and the option may have changed since. Read with another coding, the coefficient
+# 'primed1' of a 0/1 factor under sum coding came back with half its effect and the opposite sign.
+# The stored coding is put back as an attribute, as `contrasts<-` would complete a matrix with
+# fewer columns than the factor has degrees of freedom.
+#
+# lme4 applies the `contrasts` argument to the fixed effects only, and codes a random slope as the
+# column is coded. Where the two differ, a specification would need two sets of columns for one
+# factor, perhaps under the same names, so the call stops. A factor that the argument does not name
+# has one coding in both parts, although the column may show another when the option has changed.
+.fitted_contrasts <- function(f, cn, fit, has_slope) {
+  stored <- attr(lme4::getME(fit, "X"), "contrasts")[[cn]]
+  if (is.null(stored)) return(stats::contrasts(f))
+  fixed <- f
+  attr(fixed, "contrasts") <- stored
+  cm <- stats::contrasts(fixed)
+  if (has_slope && .in_contrasts_argument(cn, fit) &&
+      !isTRUE(all.equal(cm, stats::contrasts(f))))
+    stop("spec_from_model() cannot carry the coding of '", cn, "'. The `contrasts` argument gave ",
+         "it to the fixed effects only, and the random slope of '", cn, "' kept the coding of the ",
+         "data column. Set the coding on the column, which has to be a factor, as in ",
+         "contrasts(data$", .quoted(cn), ") <- ",
+         if (is.character(stored)) sprintf("\"%s\"", stored)
+         else "m for a matrix m", ", and refit the model without the argument.", call. = FALSE)
+  cm
 }
 
 # The factors placed between the same unit, merged into a single factor of cells.
@@ -250,8 +585,11 @@
       R <- attr(m, "correlation")
       for (i in seq_len(length(nm) - 1L)) for (j in (i + 1L):length(nm)) {
         # A correlation involving a term estimated at zero variance is NaN, and there is no
-        # correlation to record in that case.
-        if (is.finite(R[i, j])) cors[[paste0(nm[i], ",", nm[j])]] <- as.numeric(R[i, j])
+        # correlation to record in that case. In a singular fit, lme4 can return the double next
+        # beyond 1 or -1. That is rounding error, which would fail validation, so it is read as 1
+        # or -1.
+        if (is.finite(R[i, j]))
+          cors[[paste0(nm[i], ",", nm[j])]] <- max(-1, min(1, as.numeric(R[i, j])))
       }
     }
   }
@@ -315,8 +653,7 @@
 # placeholder. A key that is not a syntactic name, such as the interaction "a:b", is quoted with
 # backticks, as c() needs it.
 .sesoi_example <- function(keys) {
-  quoted <- ifelse(make.names(keys) == keys, keys, paste0("`", keys, "`"))
-  paste0("sesoi = c(", paste(sprintf("%s = ...", quoted), collapse = ", "), ")")
+  paste0("sesoi = c(", paste(sprintf("%s = ...", .quoted(keys)), collapse = ", "), ")")
 }
 
 # Refuse a `sesoi` that is not a set of named numbers. Whether the names are coefficients of the
@@ -446,11 +783,19 @@
 #' when the family needs a parameter the fit cannot supply, as in
 #' `family = list(family = "shifted_lognormal", shift = 200)`.
 #'
+#' A fit with prior weights or an offset is refused, since a specification has no field for either.
+#' The residual standard deviation of a weighted fit belongs to an observation of weight 1. Refit
+#' the model without the weights, and subtract an offset from the response before fitting.
+#'
 #' Whether a numeric column of the model frame was a contrast-coded factor or a continuous
 #' covariate is not recorded anywhere in a fitted model, so it is inferred here. A column that is
-#' a factor, a character vector or a logical vector is treated as categorical and its own
-#' contrast coding is read with [stats::contrasts()], which makes the emitted contrast-column
-#' names agree with the coefficient names lme4 produced. A numeric column with exactly two
+#' a factor, a character vector or a logical vector is treated as categorical. Its contrast coding
+#' is the one the model was fitted with, whether that came from the column, the `contrasts` argument
+#' or the option of that name, which makes the emitted contrast-column names agree with the
+#' coefficient names lme4 produced, without the backticks lme4 puts round a name such as
+#' `log-freq`. lme4 applies the `contrasts` argument to the fixed effects
+#' only, so a factor whose random slope has another coding is refused. Set the coding on the data
+#' column, with `contrasts(data$cond) <- "contr.sum"` for example. A numeric column with exactly two
 #' distinct values is also treated as categorical, on the reasoning that a two-valued numeric
 #' predictor in a factorial experiment is a coded factor far more often than it is a covariate.
 #' Any other numeric column becomes a continuous predictor, with `mean` and `sd` taken from the
@@ -487,14 +832,46 @@
 #' split a name with several underscores. A recognised product column is reported and re-keyed to
 #' `a:b`, and it contributes no factor or predictor of its own.
 #'
-#' Grouping factors named `subject` and `item` are used as they stand. Otherwise, the one with the
-#' most levels becomes `subject`, the largest remaining factor that is crossed with it becomes
-#' `item`, and every other grouping factor becomes an extra `random` entry with the `over` and
-#' `n` fields that pilotr's additional grouping factors take, `over` being decided by which unit
-#' the factor partitions. Any renaming is reported by a message and recorded in the
-#' `group_mapping` attribute of the result. When each subject saw only some of the items, the
-#' item unit gains a `per_subject` count, so that the recovered design keeps the partial crossing
-#' of the original.
+#' Grouping factors named `subject` and `item` are used as they stand. Where a model has no factor
+#' of one of these names, a nested factor that holds the name takes its place, such as `item:set`
+#' for `(1 | set/item)`, and of several, the one with the fewest groups. Without these names, the
+#' grouping factor with the most levels becomes `subject`, and the largest remaining factor that is
+#' crossed with it becomes `item`. A model with a factor named `item` and none named `subject` keeps
+#' it as the items. Its subjects are then the largest factor crossed with the items or, if there is
+#' none, nested in them, as in `(1 | item/participant)`. A factor that leaves another one with
+#' neither whole subjects nor whole items is passed over where a different choice avoids that. Every
+#' other grouping factor whose groups hold whole subjects or
+#' whole items becomes an extra `random` entry with the `over` and `n` fields that pilotr's
+#' additional grouping factors take, `over` being decided by which unit the factor partitions. A
+#' nested term such as `(1 | site/subject)` therefore gives subjects and an extra entry `site` over
+#' them. Any renaming is reported by a message and recorded in the `group_mapping` attribute of the
+#' result. When each subject saw only some of the items, the item unit gains a `per_subject` count,
+#' so that the recovered design keeps the partial crossing of the original.
+#'
+#' A term whose groups hold neither whole subjects nor whole items has no counterpart in a
+#' specification and is refused. Beside `(1 | subject)`, that is the case of `(1 | subject:item)`,
+#' and of `(1 | subject:cond)` for a condition that varies within subjects. A random slope,
+#' `(1 + cond | subject)`, holds the variation of the latter, and the message proposes it. Without
+#' `(1 | subject)`, the groups of `(1 | subject:cond)` become the subjects and the condition varies
+#' between them, which is right when the numbering of the subjects starts again in each condition.
+#' A warning reports the reading when the same subject numbers occur in several conditions, since
+#' the fit does not show whether they stand for the same subjects. The same applies to items.
+#'
+#' A specification simulates one observation for each combination of subject, item and level of the
+#' within factors. A pilot whose model has no random effects of items, such as
+#' `lmer(rt ~ cond + (1 | subject))`, often has many trials per subject and condition, and its
+#' residual standard deviation is that of one trial. The returned specification then carries them
+#' as an item unit without random effects, whose `n` is the number of trials in each cell, and a
+#' message reports it. The simulated data number the trials in a column `item`, and a change to
+#' `units$item$n` in the returned specification plans another number. Each cell gets as many
+#' trials, which keeps the median subject's number of observations. Where a condition was rarer
+#' than another in the pilot, power therefore comes out too high for a study that keeps it rare.
+#' Repeated trials are not carried when the model has items, since no field of a specification
+#' holds several observations of an item in one cell, or when it uses the name `item` for another
+#' term. The power computed from one observation per cell is then too low, and a warning says so,
+#' unless the pilot has no more observations than the specification simulates with the pilot's
+#' numbers of subjects and items. Averaging the observations of each cell before the model is
+#' fitted plans the pilot's design, since the residual standard deviation is then that of the mean.
 #'
 #' A factor that varies within both units is crossed with every subject-item pair unless it sets
 #' `counterbalance`, a field of specification version 0.4. A pilot run in counterbalanced lists,
@@ -561,8 +938,9 @@
 #'   levels the fit had, and is normally raised above it, since a specification is read off a pilot
 #'   fit to plan a larger study.
 #' @param n_item Number of items, treated the same way as `n_subject`. An error when the model
-#'   has no second crossed grouping factor to act as items, because there is then no item unit to
-#'   resize.
+#'   has no second crossed grouping factor to act as items, because there are then no items to
+#'   resize. The repeated trials of such a pilot are counted in `units$item$n` of the result (see
+#'   Details).
 #' @param family The response family of the returned specification. `NULL`, the default, gives
 #'   `"gaussian"`, which is what a `lmer` fit is on the scale it was fitted on. A single string
 #'   names another family, and a list such as
@@ -660,6 +1038,7 @@ spec_from_model <- function(fit, name = NULL, seed = 1, n_subject = NULL, n_item
   if (!requireNamespace("lme4", quietly = TRUE))
     stop("spec_from_model() requires the 'lme4' package; please install it.", call. = FALSE)
   .refuse_unless_lmer(fit)
+  .refuse_weights_and_offset(fit)
   if (!is.null(name) && !.is_scalar_string(name))
     stop("`name` must be a single string, or NULL", call. = FALSE)
   if (!.is_whole(seed)) stop("`seed` must be a single whole number", call. = FALSE)
@@ -692,12 +1071,20 @@ spec_from_model <- function(fit, name = NULL, seed = 1, n_subject = NULL, n_item
   # ---- grouping factors mapped onto the specification's units ----
   nlev <- vapply(gnames, function(g) nlevels(flist[[g]]), integer(1))
   by_size <- gnames[order(-nlev)]
-  subj <- if ("subject" %in% gnames) "subject" else by_size[[1L]]
-  rest <- setdiff(by_size, subj)
-  itm <- NULL
-  if ("item" %in% rest) itm <- "item"
-  else for (g in rest) if (.groups_crossed(flist[[subj]], flist[[g]])) { itm <- g; break }
-  extras <- setdiff(rest, itm)
+  vars <- .formula_variables(fit)
+  coded <- .design_parts(gnames, mf, vars$written)
+  units_only <- by_size[!vapply(by_size, .divides_only, logical(1), gnames = gnames,
+                                design = union(vars$design, names(coded)))]
+  unit_group <- .unit_groups(units_only, flist)
+  subj <- unit_group[["subject"]]
+  itm <- if ("item" %in% names(unit_group)) unit_group[["item"]]
+  extras <- setdiff(by_size, c(subj, itm))
+  # The unit that each additional grouping factor sorts into groups, its `over`.
+  over <- vapply(extras, function(g) {
+    if (.group_nested_in(flist[[subj]], flist[[g]])) "subject"
+    else if (!is.null(itm) && .group_nested_in(flist[[itm]], flist[[g]])) "item"
+    else .refuse_divided_units(g, gnames, coded, unit_group, flist)
+  }, character(1))
   fit_groups <- c(subj, itm, extras)
   mapping <- stats::setNames(c("subject", if (!is.null(itm)) "item", extras), fit_groups)
   renamed <- names(mapping)[names(mapping) != mapping]
@@ -706,14 +1093,19 @@ spec_from_model <- function(fit, name = NULL, seed = 1, n_subject = NULL, n_item
             if (length(renamed) > 1L) "s " else " ",
             paste(sprintf("'%s' onto '%s'", renamed, mapping[renamed]), collapse = ", "),
             ", because a specification names its units 'subject' and 'item'.")
-  unit_group <- c(subject = subj)
-  if (!is.null(itm)) unit_group["item"] <- itm
+  for (unit in names(unit_group)) {
+    split <- .split_unit_warning(unit, unit_group, flist, mf, coded)
+    if (!is.null(split)) warning(split, call. = FALSE)
+  }
 
   # ---- units ----
+  # `items_seen` is the number of items that each subject of the pilot met, or 1 without items.
   units <- list(subject = list(
     n = as.integer(if (is.null(n_subject)) nlev[[subj]] else n_subject)))
+  items_seen <- 1L
   if (!is.null(itm)) {
     units$item <- list(n = as.integer(if (is.null(n_item)) nlev[[itm]] else n_item))
+    items_seen <- nlev[[itm]]
     # Partial crossing, where each subject saw a subset of the items, changes the number of rows
     # and the precision that follows from it, so it is worth carrying over rather than quietly
     # returning a fully crossed design. The count is clamped to the item total in case the caller
@@ -721,18 +1113,25 @@ spec_from_model <- function(fit, name = NULL, seed = 1, n_subject = NULL, n_item
     seen <- vapply(split(as.integer(flist[[itm]]), flist[[subj]]),
                    function(x) length(unique(x)), integer(1))
     if (length(seen) && max(seen) < nlev[[itm]]) {
-      per <- max(1L, min(as.integer(stats::median(seen)), units$item$n))
+      items_seen <- max(1L, as.integer(stats::median(seen)))
+      per <- min(items_seen, units$item$n)
       units$item$per_subject <- per
       message("spec_from_model() found each subject seeing about ", per, " of the ", nlev[[itm]],
               " items, so the item unit carries per_subject = ", per, ".")
     }
   } else if (!is.null(n_item)) {
     stop("`n_item` was supplied, but this model has no second crossed grouping factor to treat ",
-         "as items, so there is no item unit to resize.", call. = FALSE)
+         "as items, so there are no items to resize.", call. = FALSE)
   }
 
   # ---- design columns, and the product columns among them ----
-  drop <- unique(c(yname, all.vars(lhs), gnames))
+  # The model frame holds more than the design. Its first column is the response as the formula
+  # writes it, such as log(rt), and (1 | site/subject) puts 'subject' there beside the grouping
+  # factors 'site' and 'subject:site'. An offset of zero, the only one not refused above, has a
+  # column too.
+  offsets <- names(mf)[attr(attr(mf, "terms"), "offset")]
+  drop <- unique(c(yname, names(mf)[1L], all.vars(lhs), gnames, offsets,
+                   setdiff(vars$grouping, vars$design)))
   cols <- setdiff(names(mf), drop)
   cols <- cols[!grepl("^[(]", cols)]   # (weights) and (offset) are not design columns
   products <- list()
@@ -741,6 +1140,10 @@ spec_from_model <- function(fit, name = NULL, seed = 1, n_subject = NULL, n_item
     if (!is.null(parts)) products[[cn]] <- parts
   }
   design_cols <- setdiff(cols, names(products))
+  # The fit writes a column whose name is not syntactic in backticks, as in `log-freq`, and those of
+  # a factor with the contrast's label behind them. `spelt` gives each such term the column's name.
+  odd <- cols[.quoted(cols) != cols]
+  spelt <- stats::setNames(as.list(odd), .quoted(odd))
 
   # ---- factors and continuous predictors ----
   factors <- list()
@@ -753,6 +1156,9 @@ spec_from_model <- function(fit, name = NULL, seed = 1, n_subject = NULL, n_item
   # column holds two numbers, as a -0.5/0.5 column `cond` becomes the factor `cond_level`.
   rotated <- integer(0)
   rotated_factor <- character(0)
+  # The number of levels of each factor that varies within every unit, whose cells the
+  # specification crosses.
+  within <- integer(0)
   is_rotated <- function(v, const)
     !length(const) && !is.null(itm) && .counterbalanced(v, flist[[subj]], flist[[itm]])
   for (cn in design_cols) {
@@ -760,7 +1166,7 @@ spec_from_model <- function(fit, name = NULL, seed = 1, n_subject = NULL, n_item
     const <- .constant_units(v, unit_group, flist)
     if (is.factor(v) || is.character(v) || is.logical(v)) {
       f <- if (is.factor(v)) v else factor(v)
-      cm <- stats::contrasts(f)
+      cm <- .fitted_contrasts(f, cn, fit, has_slope = cn %in% vars$slopes)
       lab <- colnames(cm)
       if (is.null(lab) || !all(nzchar(lab))) lab <- as.character(seq_len(ncol(cm)))
       contr <- stats::setNames(
@@ -768,7 +1174,9 @@ spec_from_model <- function(fit, name = NULL, seed = 1, n_subject = NULL, n_item
       factors[[length(factors) + 1L]] <- c(
         list(name = cn, levels = levels(f), contrasts = contr), .placement(const, unit_group))
       used <- c(used, names(contr))
+      if (cn %in% odd) spelt[paste0(.quoted(cn), lab)] <- as.list(names(contr))
       kinds[cn] <- "factor"
+      if (!length(const)) within[cn] <- nlevels(f)
       if (is_rotated(v, const)) {
         rotated[cn] <- nlevels(f)
         rotated_factor[cn] <- cn
@@ -786,6 +1194,7 @@ spec_from_model <- function(fit, name = NULL, seed = 1, n_subject = NULL, n_item
              contrasts = stats::setNames(list(as.numeric(vals)), cn)),
         .placement(const, unit_group))
       kinds[cn] <- "factor"
+      if (!length(const)) within[cn] <- 2L
       if (is_rotated(v, const)) {
         rotated[cn] <- 2L
         rotated_factor[cn] <- fname
@@ -817,13 +1226,66 @@ spec_from_model <- function(fit, name = NULL, seed = 1, n_subject = NULL, n_item
             paste(sprintf("'%s' as the interaction '%s'", names(products),
                           vapply(names(products), .spec_key, character(1),
                                  products = products)), collapse = ", "), ".")
+  spelt <- c(products, spelt)
   factors <- .combine_between(factors, c(used, yname))
+  # Every name the specification gives to a column besides the units' own.
+  taken <- c(mapping, yname, vapply(factors, function(f) f[["name"]], character(1)),
+             unlist(lapply(factors, function(f) names(f[["contrasts"]]))),
+             vapply(predictors, function(p) p[["name"]], character(1)))
+
+  # ---- counterbalanced factors ----
+  # Specification version 0.4 writes the pilot's design with `counterbalance` on each factor the
+  # pilot rotated, so that the specification shows each subject each item once, as the pilot did.
+  # The field needs every subject to see every item, so a pilot whose subjects each saw some of the
+  # items, which keeps per_subject, stays crossed, as does every pilot when the caller asks for a
+  # specification that the releases reading 0.3 accept. The field also gives the data a column
+  # `list`, which no other column may share. A pilot whose model has a term of that name, as when
+  # the list is fitted beside the condition, stays crossed too, since validation would refuse it.
+  partial <- !is.null(units[["item"]][["per_subject"]])
+  list_taken <- "list" %in% taken
+  set_field <- length(rotated) > 0L && counterbalance && !partial && !list_taken
+  if (set_field)
+    for (k in seq_along(factors))
+      if (factors[[k]][["name"]] %in% rotated_factor) factors[[k]][["counterbalance"]] <- TRUE
+
+  # ---- repeated trials ----
+  # The specification simulates one row per subject, item and combination of the within factors'
+  # levels. A model without random items often comes from a pilot with many trials per cell, whose
+  # residual standard deviation is that of one trial, so one row per cell would lose most of the
+  # pilot's precision. An item unit without random effects is a count of trials, and it carries
+  # them, unless the model gives the name 'item' to something else. Their number keeps the
+  # observations of the median subject, over the cells that the specification crosses.
+  #
+  # Trials that are not carried draw a warning when the pilot has more observations than the
+  # specification simulates with the pilot's numbers of units. A pilot with excluded trials can have
+  # fewer, although a row or two were entered twice, and power is then not too low.
+  cells <- .row_cells(c(list(flist[[subj]]), if (!is.null(itm)) list(flist[[itm]]),
+                        lapply(names(within), function(cn) mf[[cn]])))
+  counts <- as.vector(table(cells))
+  simulated <- nlev[[subj]] * items_seen * prod(within) / (if (set_field) prod(rotated) else 1)
+  if (any(counts > 1L)) {
+    per_subject <- stats::median(table(flist[[subj]]))
+    trials <- as.integer(floor(per_subject / prod(within) + 0.5))
+    named_item <- is.null(itm) && trials > 1L && "item" %in% taken
+    if (is.null(itm) && trials > 1L && !named_item) {
+      units$item <- list(n = trials)
+      factors <- lapply(factors, function(f) {
+        if (!is.null(f[["vary_within"]])) f[["vary_within"]] <- c("subject", "item")
+        f
+      })
+      message(.trials_message(per_subject, trials, prod(within), counts))
+    } else if (length(cells) > simulated) {
+      varying <- !all(vapply(preds, function(cn) .constant_within(mf[[cn]], cells), logical(1)))
+      warning(.trials_warning(counts, items = !is.null(itm), taken = named_item, varying = varying),
+              call. = FALSE)
+    }
+  }
 
   # ---- fixed effects ----
   fe <- lme4::fixef(fit)
   keys <- setdiff(names(fe), "(Intercept)")
   coefs <- stats::setNames(lapply(keys, function(k) as.numeric(fe[[k]])),
-                           vapply(keys, .spec_key, character(1), products = products))
+                           vapply(keys, .spec_key, character(1), products = spelt))
   # A model fitted without an intercept still needs the field, and zero is what its absence
   # means. Saying so is better than leaving a required field out and failing validation.
   if (!"(Intercept)" %in% names(fe))
@@ -881,38 +1343,14 @@ spec_from_model <- function(fit, name = NULL, seed = 1, n_subject = NULL, n_item
   vc_base <- vapply(names(vc), base_of, character(1))
   random <- list()
   for (fg in fit_groups) {
-    entry <- .random_entry(vc, names(vc)[vc_base == fg], products)
+    entry <- .random_entry(vc, names(vc)[vc_base == fg], spelt)
     sg <- mapping[[fg]]
     if (!sg %in% c("subject", "item")) {
-      entry$over <- if (.group_nested_in(flist[[subj]], flist[[fg]])) "subject"
-        else if (!is.null(itm) && .group_nested_in(flist[[itm]], flist[[fg]])) "item"
-        else {
-          message("spec_from_model() could not tell which unit '", fg, "' groups, so it is ",
-                  "recorded as grouping subjects. Check random$", sg, "$over.")
-          "subject"
-        }
+      entry$over <- over[[fg]]
       entry$n <- as.integer(nlev[[fg]])
     }
     random[[sg]] <- entry
   }
-
-  # ---- counterbalanced factors ----
-  # Specification version 0.4 writes the pilot's design with `counterbalance` on each factor the
-  # pilot rotated, so that the specification shows each subject each item once, as the pilot did.
-  # The field needs every subject to see every item, so a pilot whose subjects each saw some of the
-  # items, which keeps per_subject, stays crossed, as does every pilot when the caller asks for a
-  # specification that the releases reading 0.3 accept. The field also gives the data a column
-  # `list`, which no other column may share. A pilot whose model has a term of that name, as when
-  # the list is fitted beside the condition, stays crossed too, since validation would refuse it.
-  partial <- !is.null(units[["item"]][["per_subject"]])
-  list_taken <- "list" %in% c(names(random), yname,
-                              vapply(factors, function(f) f[["name"]], character(1)),
-                              unlist(lapply(factors, function(f) names(f[["contrasts"]]))),
-                              vapply(predictors, function(p) p[["name"]], character(1)))
-  set_field <- length(rotated) > 0L && counterbalance && !partial && !list_taken
-  if (set_field)
-    for (k in seq_along(factors))
-      if (factors[[k]][["name"]] %in% rotated_factor) factors[[k]][["counterbalance"]] <- TRUE
 
   # ---- assemble ----
   spec <- list(name = if (is.null(name)) "from_model" else name,

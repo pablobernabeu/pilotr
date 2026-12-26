@@ -65,7 +65,10 @@
 # a single coefficient untested too.
 .joint_test <- function(fit, set) {
   b <- if (inherits(fit, "merMod")) lme4::fixef(fit) else stats::coef(fit)
-  if (!all(set %in% names(b)) || anyNA(b[set])) return(NULL)
+  # The set under the names the fit gives its coefficients, which stand in backticks when they are
+  # not syntactic.
+  set <- names(b)[.coef_at(set, names(b))]
+  if (anyNA(set) || anyNA(b[set])) return(NULL)
   tryCatch({
     if (inherits(fit, "lmerModLmerTest")) {
       # One row of L per coefficient of the set, picking it out of the fixed effects.
@@ -98,7 +101,7 @@
     t <- .joint_test(f$fit, s)
     if (is.null(t)) NA_real_ else t$p
   }, numeric(1))
-  list(present = vapply(sets, function(s) all(s %in% coefs), logical(1)),
+  list(present = vapply(sets, function(s) !anyNA(.coef_at(s, coefs)), logical(1)),
        est = na, se = na, p = p, coef_names = coefs, fitted = TRUE,
        singular = f$singular, warned = length(f$messages) > 0L, converged = f$converged)
 }
@@ -109,7 +112,8 @@
   never <- names(seen)[seen == 0L & n_returned > 0L]
   if (!length(never)) return(invisible(NULL))
   quote <- function(x) paste(sprintf("'%s'", x), collapse = ", ")
-  lacking <- unique(unlist(lapply(sets[never], setdiff, coef_names), use.names = FALSE))
+  lacking <- unique(unlist(lapply(sets[never], function(s) s[is.na(.coef_at(s, coef_names))]),
+                           use.names = FALSE))
   several <- length(never) > 1L
   warning(sprintf(
     "focal set%s %s %s never tested, since %s, so %s results are empty by construction. The fitted coefficients are %s.",
@@ -117,6 +121,6 @@
     if (length(lacking)) sprintf("the fitted model lacks %s", quote(lacking))
     else "the joint test failed in every replicate",
     if (several) "their" else "its",
-    if (is.null(coef_names)) "unavailable" else quote(coef_names)),
+    if (is.null(coef_names)) "unavailable" else quote(.bare_names(coef_names))),
     call. = FALSE)
 }

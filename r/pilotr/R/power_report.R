@@ -12,9 +12,9 @@
 # replicates behind them, with .rate_with_error() and .type_s_interval() from mcse.R. The Python
 # twin, python/pilotr/report.py, renders a record with the same operations and the same format
 # strings, so one record gives the same bytes in both languages, and tools/parity/report_cross.py
-# checks this over the records in report_cases.json. Numbers go through sprintf() here and the %
-# operator there. Both round a double correctly to the digits asked for, an exact tie going to the
-# even digit, so they write the same text for the same double.
+# checks this over the records in report_cases.json. Numbers go through .num_fixed() and .num_g()
+# here and the % operator there. Both round the exact value of a double to the digits asked for, a
+# tie going to the even digit, so they write the same text for the same double.
 #
 # The section on intervals and the region of practical equivalence, for a precision_design()
 # result, exists in R alone, as precision_design() does.
@@ -81,8 +81,9 @@
 #'   or an interval, which the report states. It applies to a precision result alone.
 #' @param ... Ignored, present for consistency with the generic.
 #' @return A character string of class `pilotr_report` holding the Markdown, which ends in a
-#'   newline. Printing it shows the text, and `cat(report, file = "justification.md")` saves it.
-#'   The same arguments always give the same text.
+#'   newline. Printing it shows the text, and
+#'   `writeLines(enc2utf8(report), "justification.md", sep = "", useBytes = TRUE)` saves it as UTF-8
+#'   in every locale. The same arguments always give the same text.
 #' @references Lakens, D. (2022). Sample size justification. \emph{Collabra: Psychology}, 8(1),
 #'   33267. \doi{10.1525/collabra.33267}
 #'
@@ -96,7 +97,7 @@
 #' # n_sims is small so the example runs quickly. Use 200 or more for real planning.
 #' res <- power_design(spec, n_sims = 50)
 #' spec_file <- tempfile(fileext = ".json")
-#' writeLines(spec_json(spec), spec_file)
+#' writeLines(spec_json(spec), spec_file, useBytes = TRUE)
 #' power_report(res, spec_file = spec_file,
 #'   justification = "Half a standard deviation, the smallest difference worth acting on.")
 #' @seealso [target_n()] for the sample size a curve implies, and [design_conditions()] for the
@@ -354,8 +355,8 @@ print.pilotr_report <- function(x, ...) {
 .report_missing <- function(v) {
   is.null(v) || !length(v) || (is.atomic(v) && length(v) == 1L && is.na(v))
 }
-.report_f3 <- function(v) sprintf("%.3f", as.numeric(v))
-.report_g <- function(v) sprintf("%g", as.numeric(v))
+.report_f3 <- function(v) .num_fixed(v, 3L)
+.report_g <- function(v) .num_g(v)
 .report_int <- function(v) sprintf("%.0f", as.numeric(v))
 .report_name <- function(e) {
   if (.report_missing(e[["name"]])) e[["label"]] else paste0("`", e[["name"]], "`")
@@ -429,7 +430,7 @@ print.pilotr_report <- function(x, ...) {
   out <- c(out, if (whole)
     sprintf("- Sample size: %s (%s confidence interval %s to %s), the exact solution %s rounded up",
             .report_int(s[["n"]]), level, .report_int(s[["n_lo"]]), .report_int(s[["n_hi"]]),
-            sprintf("%.2f", as.numeric(s[["value"]])))
+            .num_fixed(s[["value"]], 2L))
   else
     sprintf("- Solved value of `%s`: %s (%s confidence interval %s to %s)", x,
             .report_g(s[["value"]]), level, .report_g(s[["lo"]]), .report_g(s[["hi"]])))
@@ -440,7 +441,7 @@ print.pilotr_report <- function(x, ...) {
             .report_g(s[["x_min"]]), .report_g(s[["x_max"]]))
   c(out, sprintf("- Fit: a probit regression of `%s` on %s%s", s[["y"]], scale, span),
     sprintf("- Heterogeneity factor: %s, the dispersion that scales the variance behind the interval, which is 1 where the curve fits the probit model",
-            sprintf("%.2f", as.numeric(s[["dispersion"]]))))
+            .num_fixed(s[["dispersion"]], 2L)))
 }
 
 .report_justification <- function(e) {
@@ -488,7 +489,7 @@ print.pilotr_report <- function(x, ...) {
            else .report_g(e[["true_effect"]])),
     .report_justification(e),
     paste0("- Mean interval width: ", if (.report_missing(width)) "not available"
-           else sprintf("%.3g", as.numeric(width))),
+           else .num_g(width, 3L)),
     paste0("- Interval wholly outside the region (a meaningful effect): ",
            decision(e[["n_meaningful"]])),
     paste0("- Interval wholly inside the region (practical equivalence): ",
