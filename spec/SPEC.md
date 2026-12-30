@@ -448,8 +448,9 @@ across the levels then puts five subjects in each condition at every site, as in
 
 The labels name the site each level falls in, which holds because 24 is a multiple of 12. Since
 every site holds both conditions, the by-site slope on `trt`, a treatment effect that varies
-between sites, can be estimated. `spec_from_model()` in R writes this encoding itself when every
-group of a fitted pilot holds every level of a between factor.
+between sites, can be estimated. `spec_from_model()` in R writes this encoding itself for a fitted
+pilot with one grouping factor over the units, each of whose groups holds every level of a between
+factor in similar numbers.
 
 ### Response families
 

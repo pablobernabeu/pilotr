@@ -493,6 +493,53 @@ test_that("a pilot that assigned whole sites to a condition comes back as it did
   expect_identical(rowSums(own$held > 0), rep(2, 4))
 })
 
+test_that("a pilot that was itself allocated in blocks draws no warning about its sites", {
+  skip_if_not_installed("lme4")
+  # Five sites hold two groups in blocks as 10, 10, 5 and 5, 10 and 10, which is what the
+  # specification allocates, so its power is that of the pilot. The order of the sites and a share of
+  # six to four in the third do not matter. The third site held one group and one subject more here.
+  f <- y ~ group + (1 | site/subject)
+  blocks <- matrix(c(10L, 10L, 5L, 0L, 0L, 0L, 0L, 5L, 10L, 10L), 5)
+  for (first in c(25, 26)) {
+    d <- sfm_sites(function(i, site) 1 + ((site - 1) * 10 + i > first), n = 50, k = 5)
+    d$site <- c(3, 5, 1, 2, 4)[d$site]
+    out <- sfm_nested(f, d)
+    expect_identical(out$warned, character(0))
+    expect_identical(out$held, blocks)
+  }
+  nine <- sfm_sites(function(i, site) 1 + ((site - 1) * 10 + i > 29), n = 50, k = 5)
+  expect_match(sfm_nested(f, nine)$warned, "some groups of 'site' lack some of the levels", fixed = TRUE)
+  # Six levels in blocks over four sites, and three regions of six sites that each hold one group.
+  six <- sfm_nested(f, sfm_sites(function(i, site) 1 + ((site - 1) * 12 + i - 1) %/% 8))
+  expect_identical(six$warned, character(0))
+  expect_identical(six$rec$factors[[1]]$levels, letters[1:6])
+  d <- sfm_sites(function(i, site) 1 + (site > 3), k = 6)
+  d$region <- (d$site + 1) %/% 2
+  expect_identical(sfm_nested(y ~ group + (1 | region) + (1 | site) + (1 | subject), d)$warned,
+                   character(0))
+})
+
+test_that("spec_from_model warns when whole sites cannot be shared out among the conditions", {
+  skip_if_not_installed("lme4")
+  # Three sites had one condition and two the other. The blocks put both into the third site, whose
+  # subjects are then compared without the differences between sites.
+  five <- sfm_nested(y ~ group + (1 | site/subject),
+                     sfm_sites(function(i, site) 1 + site %% 2, n = 50, k = 5))
+  expect_identical(five$warned, paste0(
+    "spec_from_model(): in the pilot, each group of 'site' held one level of 'group', but the ",
+    "returned specification assigns the subjects to both in blocks, and 5 groups cannot be shared ",
+    "out equally among 2 levels. At least one group therefore holds more than one level. The ",
+    "comparison inside it is free of the differences between the groups, so the power computed from ",
+    "the specification is too high for a design that assigns whole groups to a level. To plan such a ",
+    "design, set random$site$n to a multiple of 2."))
+  expect_identical(five$rec$factors[[1]]$levels, c("a", "b"))
+  expect_identical(five$held[3, ], c(5L, 5L))
+  # As the warning says, six sites hold one condition each.
+  five$rec$random$site$n <- 6L
+  sim <- simulate_design(five$rec)
+  expect_identical(max(table(unique(sim[c("site", "group")])$site)), 1L)
+})
+
 test_that("spec_from_model warns when the sites cannot hold the pilot's assignment", {
   skip_if_not_installed("lme4")
   warned <- function(reason, whole = TRUE, groups = "'site'") paste0(

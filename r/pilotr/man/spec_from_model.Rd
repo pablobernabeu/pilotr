@@ -198,25 +198,29 @@ included, still names a column. Every cell then receives units, in equal numbers
 number of units is a multiple of the number of cells.
 
 A specification allocates a between factor and an additional grouping factor over the same unit
-by the same blocks of units, so that whole groups fall into one level. That is the design of a
-pilot that assigned whole groups to a level, such as whole sites to a condition. Where every
-group of the pilot holds every level instead, as in a trial with both conditions at each site or
-in matched item sets, the returned factor has its levels nested in the groups. It has one level
-for each group and level of the pilot, such as \code{site1.control} and \code{site1.treatment}, and its
-contrasts repeat from group to group under their own names. Each group then holds every level, in
-numbers that differ by one unit at most, and a message says so. The levels are tied to the number
-of groups, so a change to \code{random$site$n} in the returned specification also means writing the
-levels and the contrasts for the new number, as in the last of the worked encodings in the
-specification (\code{spec/SPEC.md}). \code{n_subject} and \code{n_item} change the size of the groups and leave
-their number as it is.
+by the same blocks of units, so that whole groups fall into one level when the number of groups
+is a multiple of the number of levels. That is the design of a pilot that assigned whole groups
+to a level, such as whole sites to a condition. With another number of groups, such as five
+sites for two conditions, at least one group holds more than one level. The power is then too
+high for the design of such a pilot, and a warning asks for a multiple in \code{random$site$n}.
+
+Where every group of the pilot holds every level instead, as in a trial with both conditions at
+each site or in matched item sets, the returned factor has its levels nested in the groups. It
+has one level for each group and level of the pilot, such as \code{site1.control} and
+\code{site1.treatment}, and its contrasts repeat from group to group under their own names. Each group
+then holds every level, in numbers that differ by one unit at most, and a message says so. The
+levels are tied to the number of groups, so a change to \code{random$site$n} in the returned
+specification also means writing the levels and the contrasts for the new number, as in the last
+of the worked encodings in the specification (\code{spec/SPEC.md}). \code{n_subject} and \code{n_item} change the
+size of the groups and leave their number as it is.
 
 That encoding suits one grouping factor whose groups hold the levels in similar numbers. It
 cannot hold a pilot in which some groups lacked a level, in which the levels had clearly unequal
 shares within the groups (three units to one, for example) or whose units two or more additional
 factors group, and it needs at least one unit for each group and level. In these cases, the
-factor comes back with the pilot's levels, and a warning says that its effect is confounded with
-the differences between the groups, so that the power computed from the specification is not that
-of the pilot's design.
+factor comes back with the pilot's levels, and unless the blocks allocate the units as the pilot
+did, a warning says that its effect is confounded with the differences between the groups, so
+that the power computed from the specification is not that of the pilot's design.
 
 Interactions need one further step. lme4 writes the interaction of two model-frame columns as
 \code{a:b}, which is already the specification's convention, but \code{\link[=model_data]{model_data()}} gives an

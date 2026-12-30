@@ -716,13 +716,33 @@
   factors
 }
 
+# Whether two tables of units by group and level, `a` and `b`, allocate the units alike, whatever the
+# order of the groups and that of the levels. Each group then has as many levels in the one as in the
+# other, and each level as many groups. Where a level is in several groups, as when a site between
+# those of two conditions has both, the units of such a group are also split in similar numbers. The
+# proportion of the variation in level that lies inside the groups then differs by a fifth at most.
+.allocated_alike <- function(a, b) {
+  pattern <- function(tab) {
+    held <- tab > 0
+    of <- function(held) sort(unname(apply(held, 1L, function(h)
+      paste(sort(colSums(held)[h]), collapse = " "))))
+    list(of(held), of(t(held)))
+  }
+  inside <- vapply(list(a, b), function(tab) sum(tab - tab^2 / rowSums(tab)) / sum(tab), numeric(1))
+  identical(pattern(a), pattern(b)) &&
+    (all(colSums(a > 0) == 1) || diff(range(inside)) <= max(inside) / 5)
+}
+
 # The factor `f` between the units `unit` ('subject' or 'item'), with its levels nested in the groups
 # of a grouping factor over the same units when the pilot varied it inside them.
 #
 # A specification allocates a between factor and a grouping factor by the same blocks of units, so
-# that whole groups fall into one level. That is the design of a pilot which assigned whole sites to
-# a condition. In a pilot with every condition at every site, it confounds the condition with the
-# sites, and an effect with a power of 0.88 came back with one of 0.12 in a simulated example.
+# that whole groups fall into one level when their number is a multiple of that of the levels. That is
+# the design of a pilot which assigned whole sites to a condition. With another number of groups, a
+# block of units at one level ends inside a group, whose two levels are then compared without the
+# differences between the groups, so that power is too high for that design. A warning says so. In a
+# pilot with every condition at every site, the blocks confound the condition with the sites, and an
+# effect with a power of 0.88 came back with one of 0.12 in a simulated example.
 # Written with one level for each group and level, the groups varying slowest, the factor gives every
 # group all of the pilot's levels, for any number of units, as in the last of the worked encodings
 # in SPEC.md. The contrasts repeat from group to group under the same names, so that the keys of the
@@ -732,30 +752,40 @@
 # other pilot that varied the factor inside its groups keeps the plain factor, with a warning. The
 # shares are called unequal when the levels are compared, within groups, with less than 80% of the
 # precision that equal numbers would give, as with three units at one level for each at another. A
-# pilot whose levels are each in one group, several to a group, needs no other encoding when the
-# blocks give each group as many levels as it had.
+# pilot that the blocks allocate as it was needs no other encoding and no warning.
 #
 # `n` is the number of units in the specification. `groups` holds the group of each unit of the pilot
 # for every grouping factor over the units, and `level` the unit's level of `f` as a number.
 .nest_levels <- function(f, unit, n, groups, level) {
   k_level <- length(f[["levels"]])
   tabs <- lapply(groups, function(g) unclass(table(factor(g), factor(level, seq_len(k_level)))))
-  within <- vapply(tabs, function(tab) any(rowSums(tab > 0) > 1), logical(1))
-  if (!any(within)) return(f)
+  block <- function(k) factor(((seq_len(n) - 1) * k) %/% n, seq_len(k) - 1)
+  blocks <- lapply(tabs, function(tab) unclass(table(block(nrow(tab)), block(k_level))))
+  varied <- function(tab) any(rowSums(tab > 0) > 1)
+  within <- vapply(tabs, varied, logical(1))
+  units <- paste0(unit, "s")
+  what <- paste0("'", f[["name"]], "'")
+  if (!any(within)) {
+    for (g in names(tabs)[vapply(blocks, varied, logical(1))])
+      warning("spec_from_model(): in the pilot, each group of '", g, "' held one level of ", what,
+              ", but the returned specification assigns the ", units, " to both in blocks, and ",
+              nrow(tabs[[g]]), " groups cannot be shared out equally among ", k_level, " levels. ",
+              "At least one group therefore holds more than one level. The comparison inside it is ",
+              "free of the differences between the groups, so the power computed from the ",
+              "specification is too high for a design that assigns whole groups to a level. To plan ",
+              "such a design, set random$", .quoted(g), "$n to a multiple of ", k_level, ".",
+              call. = FALSE)
+    return(f)
+  }
+  if (all(mapply(.allocated_alike, tabs, blocks))) return(f)
   tab <- tabs[[1L]]
   k_group <- nrow(tab)
   equal <- sum(k_level^2 / rowSums(1 / tab)) / sum(tab)
-  units <- paste0(unit, "s")
-  what <- paste0("'", f[["name"]], "'")
   reason <- if (length(tabs) > 1L)
     paste0("the ", units, " are in the groups of ", .name_list(sprintf("'%s'", names(tabs))))
-  else if (any(tab == 0)) {
-    block <- function(k) ((seq_len(n) - 1) * k) %/% n
-    held <- rowSums(table(factor(block(k_group), seq_len(k_group) - 1), block(k_level)) > 0)
-    if (all(colSums(tab > 0) == 1) && k_level %% k_group == 0 &&
-        identical(sort(unname(held)), sort(unname(rowSums(tab > 0))))) return(f)
+  else if (any(tab == 0))
     paste0("some groups of '", names(tabs), "' lack some of the levels")
-  } else if (equal < 0.8)
+  else if (equal < 0.8)
     paste0("the groups of '", names(tabs), "' hold the levels in unequal numbers")
   else if (n < k_group * k_level)
     paste0(n, " ", units, " are too few for ", k_level, " levels in each of ", k_group, " groups")
@@ -1062,25 +1092,29 @@
 #' number of units is a multiple of the number of cells.
 #'
 #' A specification allocates a between factor and an additional grouping factor over the same unit
-#' by the same blocks of units, so that whole groups fall into one level. That is the design of a
-#' pilot that assigned whole groups to a level, such as whole sites to a condition. Where every
-#' group of the pilot holds every level instead, as in a trial with both conditions at each site or
-#' in matched item sets, the returned factor has its levels nested in the groups. It has one level
-#' for each group and level of the pilot, such as `site1.control` and `site1.treatment`, and its
-#' contrasts repeat from group to group under their own names. Each group then holds every level, in
-#' numbers that differ by one unit at most, and a message says so. The levels are tied to the number
-#' of groups, so a change to `random$site$n` in the returned specification also means writing the
-#' levels and the contrasts for the new number, as in the last of the worked encodings in the
-#' specification (`spec/SPEC.md`). `n_subject` and `n_item` change the size of the groups and leave
-#' their number as it is.
+#' by the same blocks of units, so that whole groups fall into one level when the number of groups
+#' is a multiple of the number of levels. That is the design of a pilot that assigned whole groups
+#' to a level, such as whole sites to a condition. With another number of groups, such as five
+#' sites for two conditions, at least one group holds more than one level. The power is then too
+#' high for the design of such a pilot, and a warning asks for a multiple in `random$site$n`.
+#'
+#' Where every group of the pilot holds every level instead, as in a trial with both conditions at
+#' each site or in matched item sets, the returned factor has its levels nested in the groups. It
+#' has one level for each group and level of the pilot, such as `site1.control` and
+#' `site1.treatment`, and its contrasts repeat from group to group under their own names. Each group
+#' then holds every level, in numbers that differ by one unit at most, and a message says so. The
+#' levels are tied to the number of groups, so a change to `random$site$n` in the returned
+#' specification also means writing the levels and the contrasts for the new number, as in the last
+#' of the worked encodings in the specification (`spec/SPEC.md`). `n_subject` and `n_item` change the
+#' size of the groups and leave their number as it is.
 #'
 #' That encoding suits one grouping factor whose groups hold the levels in similar numbers. It
 #' cannot hold a pilot in which some groups lacked a level, in which the levels had clearly unequal
 #' shares within the groups (three units to one, for example) or whose units two or more additional
 #' factors group, and it needs at least one unit for each group and level. In these cases, the
-#' factor comes back with the pilot's levels, and a warning says that its effect is confounded with
-#' the differences between the groups, so that the power computed from the specification is not that
-#' of the pilot's design.
+#' factor comes back with the pilot's levels, and unless the blocks allocate the units as the pilot
+#' did, a warning says that its effect is confounded with the differences between the groups, so
+#' that the power computed from the specification is not that of the pilot's design.
 #'
 #' Interactions need one further step. lme4 writes the interaction of two model-frame columns as
 #' `a:b`, which is already the specification's convention, but [model_data()] gives an

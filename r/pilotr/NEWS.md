@@ -43,7 +43,9 @@
   now nested in the groups, as in the last of the worked encodings in `SPEC.md`.
   Where that encoding cannot hold the pilot, as when some sites lacked a
   condition, a warning says so. A pilot that assigned whole groups to a level is
-  read as it was.
+  read as it was, with a warning where the groups cannot be shared out equally
+  among the levels, such as five sites for two conditions. The specification then
+  has a site with both, which makes the power too high for that design.
 
 * `spec_from_model()` reads numeric columns that hold the contrasts of one
   factor, such as two 0/1 dummies for three conditions, as one factor. It read
