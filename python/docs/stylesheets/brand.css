@@ -790,6 +790,11 @@ body[data-md-color-scheme="slate"] .md-footer-meta.md-typeset a:hover {
     var(--brand-teal-light, var(--brand-violet-light)) 68%,
     var(--md-default-fg-color--light));
 }
+/* The tint behind inline code brightens the raised navy, which takes the code
+   in a subtitle down to 3.75:1. It takes the plain code ground there. */
+[data-md-color-scheme="slate"] .md-content:has(.doc-object) .md-typeset h2:not(.doc) + p code {
+  background: var(--md-code-bg-color);
+}
 
 /* ---- Print --------------------------------------------------------------- */
 /* Material already drops the header, tabs, sidebars, footer and copy buttons on
