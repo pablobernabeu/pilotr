@@ -276,9 +276,9 @@
 #'   present.
 #' @param effect Which focal effect to solve for, when the curve holds more than one. Matched
 #'   against the `effect` or `param` column, and not against a leading column of swept values that
-#'   has one of these names. In a curve read back from a CSV or JSON file, the column behind such a
-#'   leading column is called `effect.1` or `param.1`, and is read as well. `NULL`, the default,
-#'   uses every row, which is correct only when the curve holds one effect.
+#'   has one of these names. Where the swept values and the focal effects have columns of one name, a
+#'   CSV or JSON file renames the second `effect.1` or `param.1`, and it is read under that name.
+#'   `NULL`, the default, uses every row, which is correct only when the curve holds one effect.
 #' @param transform The scale the swept value is fitted on: `"sqrt"` (the default, for a sample
 #'   size), `"identity"` or `"log"`.
 #' @param level Confidence level for the reported interval.

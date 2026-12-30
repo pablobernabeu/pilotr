@@ -410,9 +410,10 @@ def solve_curve(curve, target, x=None, y=None, n=None, effect=None,
     effect : str, optional
         Which focal effect to solve for, when the curve holds more than one. Matched against
         the `effect` or `param` column, and not against a leading column of swept values that has
-        one of these names. In a curve that R wrote to a CSV or JSON file, the column behind such
-        a leading column is called `effect.1` or `param.1`, and is read as well. `None`, the
-        default, uses every record, which is correct only when the curve holds one effect.
+        one of these names. Where the swept values and the focal effects of a curve from R have
+        columns of one name, a CSV or JSON file renames the second `effect.1` or `param.1`, and it
+        is read under that name. `None`, the default, uses every record, which is correct only
+        when the curve holds one effect.
     transform : str, optional
         The scale the swept value is fitted on: `"sqrt"` (the default, for a sample size),
         `"identity"` or `"log"`.
