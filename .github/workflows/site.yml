@@ -49,6 +49,9 @@ jobs:
   build:
     name: Build the site
     runs-on: ubuntu-latest
+    # A build takes 4 to 22 minutes. One that hangs would hold back every later
+    # build, since they queue.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - uses: r-lib/actions/setup-pandoc@1e03434f9fdf4224c0fdecbfa86c12cc9505979a  # v2.14.1
@@ -233,6 +236,7 @@ jobs:
     needs: build
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     # The only write in the workflow: the push of the site to gh-pages.
     permissions:
       contents: write
@@ -268,6 +272,7 @@ jobs:
     # site back.
     needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
