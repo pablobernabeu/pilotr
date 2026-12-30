@@ -106,14 +106,14 @@ model_data <- function(spec, d) {
     labels <- d[[f[["name"]]]]
     at <- .level_index(labels, f[["levels"]])
     absent <- f[["levels"]][!seq_along(f[["levels"]]) %in% at]
-    if (length(at) && all(is.na(at)))
+    if (all(is.na(at)) && !all(is.na(labels)))
       warning("model_data(): no value of the column '", f[["name"]], "' is a level of that factor (",
               .name_list(sprintf("'%s'", f[["levels"]])), "), so its contrast columns are missing ",
               "in every row. If the data come from a file, read the column as text.",
               call. = FALSE)
-    # read.csv() reads the label 'NA' as a missing value. A column that lacks a level without holding
-    # missing values, as a part of the data can, draws no warning, and neither does one that has
-    # missing values and every level.
+    # read.csv() reads the label 'NA' as a missing value, so a column of missing values alone can hold
+    # the rows of that level. A column that lacks a level without holding missing values, as a part of
+    # the data can, draws no warning, and neither does one that has missing values and every level.
     else if (length(absent) && anyNA(labels))
       warning("model_data(): the column '", f[["name"]], "' has missing values and lacks the level",
               if (length(absent) > 1L) "s", " ", .name_list(sprintf("'%s'", absent)), " of that ",

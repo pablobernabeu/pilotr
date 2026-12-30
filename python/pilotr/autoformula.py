@@ -315,15 +315,17 @@ def _model_data(spec, dataset):
     index = []
     for f in factors:
         idx = list(map(_level_index(f["levels"]), d[f["name"]]))
-        if idx and all(i is None for i in idx):
+        missing = d[f["name"]].isna()
+        if all(i is None for i in idx) and not missing.all():
             warnings.warn(_NO_LEVEL % (f["name"], _name_list(["'%s'" % v for v in f["levels"]])),
                           UserWarning, stacklevel=3)
         else:
-            # A column that lacks a level without holding missing values, as a part of the data can,
-            # draws no warning, and neither does one that has missing values and every level.
+            # A column of missing values alone can hold the rows of a level such as 'None'. One that
+            # lacks a level without holding missing values, as a part of the data can, draws no
+            # warning, and neither does one that has missing values and every level.
             seen = set(idx)
             absent = ["'%s'" % v for i, v in enumerate(f["levels"]) if i not in seen]
-            if absent and d[f["name"]].isna().any():
+            if absent and missing.any():
                 warnings.warn(_LOST_LEVEL % (f["name"], "s" if len(absent) > 1 else "",
                                              _name_list(absent)), UserWarning, stacklevel=3)
         index.append(idx)

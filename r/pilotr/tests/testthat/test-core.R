@@ -388,8 +388,8 @@ test_that("model_data() matches labels that a CSV file gave back as numbers or b
   # A column without a single level draws a warning, and one with some does not.
   spec <- labelled(c("a", "b"))
   d <- simulate_design(spec)
-  for (values in list(7, TRUE, "A", NA)) {
-    d$f <- values
+  for (values in list(7, TRUE, "A", c("A", NA))) {
+    d$f <- rep(values, length.out = 6)
     w <- capture_warnings(u <- model_data(spec, d)$u)
     expect_identical(w, paste0(
       "model_data(): no value of the column 'f' is a level of that factor ('a' and 'b'), so its ",
@@ -439,6 +439,15 @@ test_that("model_data() warns about a level that read.csv() turned into missing 
   expect_no_warning(model_data(spec, some))
   d$f[d$f != "a"] <- NA
   expect_warning(model_data(spec, d), "lacks the levels 'b' and 'c' of that factor", fixed = TRUE)
+  # The rows of the level 'NA' alone come back as a column of missing values, which reading it as text
+  # would not mend.
+  spec <- labelled(c("NA", "word"))
+  d <- simulate_design(spec)
+  utils::write.csv(d[d$f == "NA", ], path, row.names = FALSE)
+  expect_warning(model_data(spec, utils::read.csv(path)),
+                 "has missing values and lacks the levels 'NA' and 'word' of that factor", fixed = TRUE)
+  expect_identical(expect_no_warning(model_data(spec, utils::read.csv(path, na.strings = "")))$u,
+                   rep(-0.5, 3))
 })
 
 test_that("model_data() and model_formula() read a specification from its path", {
