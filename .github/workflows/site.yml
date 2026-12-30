@@ -121,10 +121,11 @@ jobs:
           stopifnot(all(file.exists(file.path("r/pilotr/R", engine))))
           file.copy(file.path("r/pilotr/R", engine), stage, overwrite = TRUE)
           file.copy("app-lite/app.R", stage, overwrite = TRUE)
-          # Without template_params the page is titled "Shiny App" and has no icon.
+          # Without template_params the page is titled "Shiny App" and has no icon or description.
           # app-lite/build_shinylive.R passes the same values, and the icons it links are
           # the R site's, copied beside the page.
           icons <- paste(
+            '<meta name="description" content="Build and simulate a study design in the browser, plot the data and estimate power for a two-group comparison, without installing R or Python.">',
             '<link rel="icon" type="image/png" sizes="96x96" href="favicon-96x96.png">',
             '<link rel="icon" type="image/svg+xml" href="favicon.svg">', sep = "\n")
           shinylive::export(stage, "site/app",

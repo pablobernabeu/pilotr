@@ -23,10 +23,11 @@ file.copy(file.path(pkg_R, engine), stage)
 file.copy(file.path(here, "app.R"), stage, overwrite = TRUE)
 
 cat("Exporting shinylive site (downloads webR assets on first run)...\n")
-# Without template_params the page is titled "Shiny App" and has no icon. The site workflow
-# (.github/workflows/site.yml) passes the same values, and the icons it links are the R site's,
-# copied beside the page.
+# Without template_params the page is titled "Shiny App" and has no icon or description. The site
+# workflow (.github/workflows/site.yml) passes the same values, and the icons it links are the R
+# site's, copied beside the page.
 icons <- paste(
+  '<meta name="description" content="Build and simulate a study design in the browser, plot the data and estimate power for a two-group comparison, without installing R or Python.">',
   '<link rel="icon" type="image/png" sizes="96x96" href="favicon-96x96.png">',
   '<link rel="icon" type="image/svg+xml" href="favicon.svg">', sep = "\n")
 shinylive::export(stage, out,
