@@ -649,9 +649,9 @@ test_that("a factor held in several numeric columns comes back as one factor", {
   expect_identical(nrow(simulate_design(rec)), 480L)
   expect_true(all(c("b:x", "c:x") %in% names(rec$fixed$coefficients)))
   expect_true(any(grepl(paste0(
-    "read 'x' as categorical factor, 'b' and 'c', which take 3 combinations of values, as the ",
-    "contrasts of one factor of 3 levels, 'b_c_level' and 'freq', 'len' as continuous predictors."),
-    out$said, fixed = TRUE)))
+    "read 'x' as categorical factor and 'freq', 'len' as continuous predictors. It read 'b' and 'c', ",
+    "which take 3 combinations of values, as the contrasts of one factor of 3 levels, 'b_c_level'. A ",
+    "fitted model does not record"), out$said, fixed = TRUE)))
   # Two covariates of the items stay predictors.
   expect_identical(vapply(rec$predictors, `[[`, "", "name"), c("freq", "len"))
   # Named otherwise than as products, the columns of the interaction make six conditions of one factor,
@@ -738,6 +738,66 @@ test_that("spec_from_model warns about columns that code the same conditions but
   turned <- read(y ~ cond + group + set + (1 | subject) + (1 | item), l)
   expect_identical(turned$w, character(0))
   expect_identical(nrow(simulate_design(turned$rec)), nrow(l))
+})
+
+test_that("covariates beside a factor are not taken for contrasts that repeat it", {
+  skip_if_not_installed("lme4")
+  set.seed(35)
+  d <- expand.grid(item = 1:8, cond = factor(1:2), subject = 1:8)
+  bit <- function(k) factor(((d$subject - 1) %/% k) %% 2)
+  d$A <- bit(1)
+  d$B <- bit(2)
+  d$C <- bit(4)
+  # Two of the subjects are of one age.
+  d$age <- c(20, 31, 22, 40, 25, 31, 28, 35)[d$subject]
+  d$same <- 2
+  d$y <- stats::rnorm(8)[d$subject] + stats::rnorm(8)[d$item] + stats::rnorm(128)
+  read <- function(formula) {
+    fit <- suppressWarnings(suppressMessages(lme4::lmer(formula, d)))
+    suppressMessages(spec_from_model(fit))
+  }
+  # With one subject to each cell of the factors, the cells fix the ages by chance.
+  rec <- expect_no_warning(read(y ~ cond + A + B + C + age + (1 | subject) + (1 | item)))
+  expect_identical(rec$predictors[[1]]$name, "age")
+  # A column with one value, whose coefficient the fit drops, stopped the call.
+  rec <- expect_no_warning(read(y ~ cond + same + (1 | subject) + (1 | item)))
+  expect_identical(rec$predictors[[1]][c("name", "sd")], list(name = "same", sd = 0))
+  # A term of several columns, for which a specification has no field, is refused by its name.
+  expect_error(read(y ~ cond + poly(age, 2) + (1 | subject) + (1 | item)),
+               "names 'poly(age, 2)1', which is neither a contrast column nor a predictor",
+               fixed = TRUE)
+})
+
+test_that("repeated trials of an item keep their warning beside columns that code the same conditions", {
+  skip_if_not_installed("lme4")
+  set.seed(36)
+  d <- expand.grid(trial = 1:4, item = 1:8, f = 1:3, subject = 1:9)
+  d$cond <- factor(d$f)
+  d$z <- c(0, 1, 5)[d$f]
+  d$drug <- factor(d$subject > 3)
+  d$dose <- factor(d$subject > 6)
+  d$block <- (d$item + d$subject) %% 3
+  d$y <- stats::rnorm(9)[d$subject] + stats::rnorm(8)[d$item] + stats::rnorm(864)
+  warned <- function(formula) {
+    fit <- suppressWarnings(suppressMessages(lme4::lmer(formula, d)))
+    capture_warnings(suppressMessages(spec_from_model(fit)))
+  }
+  repeated <- paste0(
+    "spec_from_model(): the pilot holds several observations per cell of its design (864 ",
+    "observations in 216 cells), but the returned specification simulates one, so the power computed ",
+    "from it is too low. A specification has no field for repeated trials of an item. To plan the ",
+    "pilot's observations, average those of each cell in its data, so that each row holds a mean, ",
+    "and refit the model.")
+  # Neither an empty cell of the factors nor a number that repeats a factor accounts for the trials.
+  for (f in list(y ~ cond + drug + dose + (1 | subject) + (1 | item),
+                 y ~ cond + (1 | subject) + (0 + z | subject) + (1 | item))) {
+    w <- warned(f)
+    expect_length(w, 2L)
+    expect_match(w[1], "the pilot holds only 3 combinations of the values of", fixed = TRUE)
+    expect_identical(w[2], repeated)
+  }
+  # A covariate with one value in each cell is not what the observations of a cell differ in.
+  expect_identical(warned(y ~ cond + block + (1 | subject) + (1 | item)), repeated)
 })
 
 test_that("trends over the conditions are not taken for repeated trials of an item", {

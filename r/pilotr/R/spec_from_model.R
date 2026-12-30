@@ -187,7 +187,8 @@
 # the fewest combinations beyond the rank, together with every column that these combinations fix.
 # It does not stop at the first set that meets the rule, since any two of the three dummies of a
 # factor of four levels meet it with two of the levels taken for one. The largest set on the way is
-# kept, and its columns are not looked at again.
+# kept, and its columns are not looked at again. A step that leaves more combinations than all the
+# columns could hold leads to no set, and leaving it out keeps the search short.
 .coding_sets <- function(values) {
   # The columns of a set take one combination more than there are columns, at most, so a column with
   # more values than that is in none.
@@ -201,10 +202,12 @@
   grow <- function(set) {
     found <- NULL
     while (length(left <- setdiff(names(values), set))) {
-      grown <- lapply(left, function(cn) {
+      grown <- Filter(length, lapply(left, function(cn) {
         cells <- .row_cells(values[c(set, cn)])
-        names(values)[vapply(values, .constant_within, logical(1), g = cells)]
-      })
+        if (length(unique(cells)) <= length(values) + 1L)
+          names(values)[vapply(values, .constant_within, logical(1), g = cells)]
+      }))
+      if (!length(grown)) break
       beyond <- vapply(grown, function(s)
         length(unique(.row_cells(values[s]))) - .effects_held(values, s), numeric(1))
       set <- grown[[which.min(beyond)]]
@@ -243,14 +246,17 @@
 #
 # `read` describes each factor of the specification by the pilot's `columns` behind it, the `index` of
 # each row's level, its number of `levels`, where it is `placed` and whether it was `rotated` over
-# lists. `values` holds the numeric columns, `placed` says where each column of the design is, and
-# `drawn` gives the number of values that a predictor of each placement takes in the pilot.
+# lists. `values` holds the numeric columns, `placed` says where each column of the design is,
+# `predictors` names the numeric columns read as predictors, and `drawn` gives the number of units or
+# rows that the pilot has for a predictor of each placement.
 #
 # A specification crosses its factors, so a combination of their levels that the pilot lacks is a
 # condition that the pilot did not have. Three signs show one: a set of contrasts whose columns are
 # placed differently and cannot become one factor, factors whose levels do not all occur together,
-# and a predictor that the levels of the factors fix. A rotated condition is itself fixed by the
-# list of the subject and the set of the item, so a factor of each kind is not looked at with it.
+# and a predictor that the levels of the factors fix, in fewer cells than it has units. With a unit to
+# a cell, as in a small pilot with several factors between subjects, the cells fix any covariate. A
+# rotated condition is itself fixed by the list of the subject and the set of the item, so a factor of
+# each kind is not looked at with it.
 .shared_coding <- function(read, values, placed, predictors, drawn) {
   rotated <- vapply(read, function(f) f[["rotated"]], logical(1))
   at <- vapply(read, function(f) f[["placed"]], character(1))
@@ -275,10 +281,9 @@
   }
   for (p in predictors) {
     fixes <- function(fs) length(fs) > 0L && .constant_within(values[[p]], cells(fs))
-    if (fixes(names(read)) && length(unique(values[[p]])) < drawn[[placed[[p]]]]) {
-      fs <- fewest(names(read), fixes)
-      return(list(columns = c(columns(fs), p), n = held(fs)))
-    }
+    if (!fixes(names(read))) next
+    fs <- fewest(names(read), fixes)
+    if (held(fs) < drawn[[placed[[p]]]]) return(list(columns = c(columns(fs), p), n = held(fs)))
   }
   NULL
 }
@@ -363,9 +368,9 @@
 # their number. It would lose a predictor that changes within a cell (`varying`).
 #
 # Numeric contrasts that .coding_sets() cannot join, such as a linear and a quadratic trend over five
-# conditions, are read as predictors measured on every observation. `coded` names such columns and
-# `n_coded` counts their combinations of values. They are then the likely reason for the several
-# observations per cell, which are not repeated trials.
+# conditions, are read as predictors measured on every observation. `coded` names such columns among
+# those that change within a cell, and `n_coded` counts their combinations of values. They are then the
+# likely reason for the several observations per cell, which are not repeated trials.
 .trials_warning <- function(counts, items, taken, varying, coded = character(0), n_coded = 0L) {
   one <- length(coded) == 1L
   paste0("spec_from_model(): the pilot holds several observations per cell of its design (",
@@ -1507,15 +1512,15 @@ spec_from_model <- function(fit, name = NULL, seed = 1, n_subject = NULL, n_item
   }
   facs <- setdiff(names(kinds)[kinds == "factor"], unlist(sets))
   preds <- names(kinds)[kinds == "predictor"]
+  alone <- c(if (length(facs)) paste0(paste(sprintf("'%s'", facs), collapse = ", "),
+                                      " as categorical ",
+                                      if (length(facs) > 1L) "factors" else "factor"),
+             if (length(preds)) paste0(paste(sprintf("'%s'", preds), collapse = ", "),
+                                       " as continuous ",
+                                       if (length(preds) > 1L) "predictors" else "predictor"))
   if (length(kinds))
-    message("spec_from_model() read ", .name_list(c(
-              if (length(facs)) paste0(paste(sprintf("'%s'", facs), collapse = ", "),
-                                       " as categorical ",
-                                       if (length(facs) > 1L) "factors" else "factor"),
-              unname(set_factor),
-              if (length(preds)) paste0(paste(sprintf("'%s'", preds), collapse = ", "),
-                                        " as continuous ",
-                                        if (length(preds) > 1L) "predictors" else "predictor"))),
+    message("spec_from_model() read ",
+            paste(c(if (length(alone)) .name_list(alone), set_factor), collapse = ". It read "),
             ". A fitted model does not record which of its numeric columns were coded factors, ",
             "so please check that reading.")
   if (length(products))
@@ -1526,7 +1531,7 @@ spec_from_model <- function(fit, name = NULL, seed = 1, n_subject = NULL, n_item
   spelt <- c(products, spelt)
   drawn <- c(nlev[unit_group], nrow(mf))
   names(drawn) <- c(names(unit_group), "observation")
-  shared <- .shared_coding(read, numbers, placed, preds, drawn)
+  shared <- .shared_coding(read, numbers, placed, intersect(preds, names(numbers)), drawn)
   if (!is.null(shared))
     warning(.shared_coding_warning(shared, mixed = length(unique(placed[shared$columns])) > 1L,
                                    numeric = any(shared$columns %in% names(numbers))),
@@ -1578,8 +1583,9 @@ spec_from_model <- function(fit, name = NULL, seed = 1, n_subject = NULL, n_item
   #
   # Trials that are not carried draw a warning when the pilot has more observations than the
   # specification simulates with the pilot's numbers of units. A pilot with excluded trials can have
-  # fewer, although a row or two were entered twice, and power is then not too low. Columns that code
-  # the same conditions have drawn a warning of their own, which gives the reason for the difference.
+  # fewer, although a row or two were entered twice, and power is then not too low. Contrasts that were
+  # read as predictors although they code the conditions of other columns have drawn a warning of their
+  # own, which gives the reason for the difference.
   cells <- .row_cells(c(list(flist[[subj]]), if (!is.null(itm)) list(flist[[itm]]),
                         lapply(names(within), function(fn) read[[fn]][["index"]])))
   counts <- as.vector(table(cells))
@@ -1595,16 +1601,18 @@ spec_from_model <- function(fit, name = NULL, seed = 1, n_subject = NULL, n_item
         f
       })
       message(.trials_message(per_subject, trials, prod(within), counts))
-    } else if (length(cells) > simulated && is.null(shared)) {
-      varying <- !all(vapply(preds, function(cn) .constant_within(mf[[cn]], cells), logical(1)))
-      # Predictors measured on every observation that take no more combinations of values than a
-      # cell has observations are contrasts, and the observations are those of their conditions.
-      few <- vapply(numbers, function(v) length(unique(v)), integer(1)) <= max(counts)
-      coded <- if (!named_item) preds[placed[preds] == "observation" & few[preds]]
+    } else if (length(cells) > simulated) {
+      varying <- preds[!vapply(preds, function(cn) .constant_within(mf[[cn]], cells), logical(1))]
+      # Predictors that change within a cell and take no more combinations of values than a cell has
+      # observations are contrasts, and the observations are those of their conditions.
+      coded <- if (!named_item) Filter(function(cn) length(unique(numbers[[cn]])) <= max(counts),
+                                       intersect(varying, names(numbers)))
       n_coded <- if (length(coded)) length(unique(.row_cells(numbers[coded]))) else 0L
       if (n_coded > max(counts)) coded <- NULL
-      warning(.trials_warning(counts, items = !is.null(itm), taken = named_item, varying = varying,
-                              coded = coded, n_coded = n_coded), call. = FALSE)
+      if (!any(varying %in% shared$columns))
+        warning(.trials_warning(counts, items = !is.null(itm), taken = named_item,
+                                varying = length(varying) > 0L, coded = coded, n_coded = n_coded),
+                call. = FALSE)
     }
   }
 
