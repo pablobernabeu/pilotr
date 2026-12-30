@@ -70,7 +70,11 @@
   `(1 | subject:cond)` is the only term for the subjects, a warning says that
   its groups are taken as the subjects and `cond` as varying between them. Both
   messages also find a condition that the fixed effects hold as `factor(cond)`
-  or as a contrast column.
+  or as a contrast column. It also refuses a grouping factor whose groups hold
+  neither whole subjects nor whole items, such as `(1 | session)` when every
+  subject and every item occurs in every session. Such a factor was recorded as
+  grouping subjects, with a message, which turned its variance into variance
+  between subjects. Refit the model without the term.
 
 * `spec_from_model()` reads the contrasts a model was fitted with, including
   those given by the `contrasts` argument or option. It read the coding of the
