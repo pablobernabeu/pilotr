@@ -370,6 +370,249 @@ test_that("factors between items combine too, keeping each cell's contrasts and 
                                      Bb3 = c(0, 0, 1, 0, 0, 1)))
 })
 
+# Contrasts of a factor of `k` levels, as named columns.
+sfm_dummies <- function(k) stats::setNames(
+  lapply(2:k, function(j) as.numeric(seq_len(k) == j)), paste0("d", 2:k))
+sfm_sums <- function(k) stats::setNames(
+  lapply(seq_len(k - 1), function(j) c(as.numeric(seq_len(k - 1) == j), -1)),
+  paste0("s", seq_len(k - 1)))
+
+test_that("the numeric columns that hold the contrasts of one factor are found together", {
+  rows <- function(contrasts) as.data.frame(contrasts)
+  one <- function(contrasts) list(names(contrasts))
+  nested <- list(a = c(-1, -1, 1, 1), b1 = c(-1, 1, 0, 0), b2 = c(0, 0, -1, 1))
+  crossed <- list(a = c(-1, -1, 1, 1), b = c(-1, 1, -1, 1))
+  for (contrasts in list(
+    sfm_dummies(3), sfm_sums(3), list(h1 = c(-1, 1, 0), h2 = c(-1, -1, 2)), nested,
+    c(crossed, list(joint = c(1, -1, -1, 1))),
+    # Any two dummies of a factor of four levels meet the rule with two of the levels taken for one.
+    sfm_dummies(4), sfm_dummies(7), sfm_sums(5), sfm_sums(6),
+    # The dummy of the reference level, and two codings of one factor of two levels.
+    c(sfm_dummies(3), list(d1 = c(1, 0, 0))), list(x = c(-0.5, 0.5), x01 = c(0, 1))))
+    expect_identical(.coding_sets(rows(contrasts)), one(contrasts))
+  # The contrasts of a 2 x 2 design without its interaction, and covariates, are not such a set.
+  expect_identical(.coding_sets(rows(crossed)), list())
+  expect_identical(.coding_sets(data.frame(x = c(0.3, 1.2, 0.7, 2.5), z = c(4, 1, 3, 2.2),
+                                           w = c(1, 4, 2, 9))[c(1:4, 1:4), 1:2]), list())
+  expect_identical(.coding_sets(data.frame(x = 1:3)), list())
+  # Two factors crossed are two sets, in any order of their columns, until the columns of their
+  # interaction join them.
+  g <- expand.grid(f = 1:3, h = 1:4)
+  both <- data.frame(b = +(g$f == 2), t2 = +(g$h == 2), c = +(g$f == 3), t3 = +(g$h == 3),
+                     t4 = +(g$h == 4))
+  expect_identical(.coding_sets(both), list(c("b", "c"), c("t2", "t3", "t4")))
+  joint <- both[both$t3 + both$t4 == 0, c("b", "c", "t2")]
+  joint$bt <- joint$b * joint$t2
+  joint$ct <- joint$c * joint$t2
+  expect_identical(.coding_sets(joint), list(names(joint)))
+})
+
+test_that("a factor held in several numeric columns comes back as one factor", {
+  skip_if_not_installed("lme4")
+  # Each column was read by itself. Two 0/1 dummies became two crossed factors, with a cell that
+  # cannot exist and a third more observations, and sum-coded columns became random predictors,
+  # with a third of them.
+  pilot <- function(contrasts, placed = list(vary_within = c("subject", "item")), n = 12) {
+    k <- length(contrasts[[1]])
+    spec <- list(spec_version = "0.4", name = "coded", seed = 31,
+                 units = list(subject = list(n = n), item = list(n = 12)),
+                 factors = list(c(list(name = "f", levels = letters[seq_len(k)],
+                                       contrasts = contrasts), placed)),
+                 fixed = list(intercept = 1, coefficients = stats::setNames(
+                   as.list(rep(0.2, length(contrasts))), names(contrasts))),
+                 random = list(subject = list(intercept_sd = 0.5), item = list(intercept_sd = 0.5)),
+                 response = list(family = "gaussian", name = "y", sigma = 1))
+    d <- model_data(spec, simulate_design(spec))
+    list(d = d, fit = suppressMessages(lme4::lmer(model_formula(spec), d)))
+  }
+  # The numbers of rows at each combination of the contrasts.
+  held <- function(d, columns) as.vector(table(do.call(paste, d[columns])))
+  same_design <- function(p, contrasts, ...) {
+    warned <- capture_warnings(out <- sfm_said(spec_from_model(p$fit, ...)))
+    expect_identical(warned, character(0))
+    rec <- out$value
+    cols <- names(contrasts)
+    expect_length(rec$factors, 1L)
+    expect_null(rec$predictors)
+    expect_identical(rec$factors[[1]]$name, paste0(paste(cols, collapse = "_"), "_level"))
+    expect_identical(names(rec$factors[[1]]$contrasts), cols)
+    expect_identical(names(rec$fixed$coefficients), cols)
+    expect_identical(attr(rec, "column_kinds"), stats::setNames(rep("factor", length(cols)), cols))
+    sim <- model_data(rec, simulate_design(rec))
+    expect_identical(held(sim, cols), held(p$d, cols))
+    out
+  }
+  codings <- list(sfm_dummies(3), sfm_sums(3), list(h1 = c(-1, 1, 0), h2 = c(-1, -1, 2)),
+                  sfm_dummies(4),
+                  list(a = c(-0.5, -0.5, 0.5, 0.5), b1 = c(-0.5, 0.5, 0, 0), b2 = c(0, 0, -0.5, 0.5)),
+                  list(a = c(-0.5, -0.5, 0.5, 0.5), b = c(-0.5, 0.5, -0.5, 0.5),
+                       joint = c(0.25, -0.25, -0.25, 0.25)))
+  for (contrasts in codings) {
+    out <- same_design(pilot(contrasts), contrasts)
+    expect_identical(out$value$factors[[1]]$vary_within, c("subject", "item"))
+  }
+  out <- same_design(pilot(codings[[1]]), codings[[1]])
+  expect_identical(out$value$factors[[1]][c("levels", "contrasts")], list(
+    levels = c("d2=0 d3=0", "d2=0 d3=1", "d2=1 d3=0"),
+    contrasts = list(d2 = c(0, 0, 1), d3 = c(0, 1, 0))))
+  expect_true(any(grepl(paste0(
+    "spec_from_model() read 'd2' and 'd3', which take 3 combinations of values, as the contrasts ",
+    "of one factor of 3 levels, 'd2_d3_level'. A fitted model does not record"), out$said,
+    fixed = TRUE)))
+  for (unit in c("subject", "item")) for (contrasts in codings[c(1, 2, 4)]) {
+    out <- same_design(pilot(contrasts, list(between = unit)), contrasts)
+    expect_identical(out$value$factors[[1]]$between, unit)
+  }
+  # A rotation over three lists was read as four conditions over four.
+  turned <- pilot(codings[[1]], list(vary_within = c("subject", "item"), counterbalance = TRUE))
+  out <- same_design(turned, codings[[1]])
+  expect_true(out$value$factors[[1]]$counterbalance)
+  expect_identical(max(simulate_design(out$value)$list), 3L)
+  expect_true(any(grepl("one level of 'd2_d3_level' (a counterbalanced", out$said, fixed = TRUE)))
+
+  # Beside another factor and its products with it, the columns stay one factor.
+  d <- expand.grid(item = 1:8, x = c(-0.5, 0.5), f = 1:3, subject = 1:10)
+  set.seed(32)
+  d$b <- +(d$f == 2)
+  d$c <- +(d$f == 3)
+  d$freq <- stats::rnorm(8)[d$item]
+  d$len <- stats::rnorm(8)[d$item]
+  d$y <- stats::rnorm(10)[d$subject] + stats::rnorm(8)[d$item] + stats::rnorm(480)
+  read <- function(formula) sfm_said(spec_from_model(suppressMessages(lme4::lmer(formula, d))))
+  out <- read(y ~ (b + c) * x + freq + len + (1 | subject) + (1 | item))
+  rec <- out$value
+  expect_identical(vapply(rec$factors, `[[`, "", "name"), c("b_c_level", "x_level"))
+  expect_identical(nrow(simulate_design(rec)), 480L)
+  expect_true(all(c("b:x", "c:x") %in% names(rec$fixed$coefficients)))
+  expect_true(any(grepl(paste0(
+    "read 'x' as categorical factor, 'b' and 'c', which take 3 combinations of values, as the ",
+    "contrasts of one factor of 3 levels, 'b_c_level' and 'freq', 'len' as continuous predictors."),
+    out$said, fixed = TRUE)))
+  # Two covariates of the items stay predictors.
+  expect_identical(vapply(rec$predictors, `[[`, "", "name"), c("freq", "len"))
+  # Named otherwise than as products, the columns of the interaction make six conditions of one factor,
+  # and the 0 of a product with a negative number is written as 0.
+  d$bx <- d$b * d$x
+  d$cx <- d$c * d$x
+  rec <- read(y ~ b + c + x + bx + cx + (1 | subject) + (1 | item))$value
+  expect_length(rec$factors, 1L)
+  expect_identical(rec$factors[[1]]$levels[1], "b=0 c=0 x=-0.5 bx=0 cx=0")
+  expect_identical(nrow(simulate_design(rec)), 480L)
+})
+
+test_that("spec_from_model warns about columns that code the same conditions but stay apart", {
+  skip_if_not_installed("lme4")
+  set.seed(33)
+  d <- expand.grid(item = 1:8, x = c(-0.5, 0.5), subject = 1:12)
+  d$a <- ifelse(d$subject > 6, 0.5, -0.5)
+  d$both <- d$a * d$x
+  d$x1 <- ifelse(d$a < 0, d$x, 0)
+  d$x2 <- ifelse(d$a > 0, d$x, 0)
+  d$A <- factor(d$a)
+  d$X <- factor(d$x)
+  d$y <- stats::rnorm(12)[d$subject] + stats::rnorm(8)[d$item] + stats::rnorm(192)
+  read <- function(formula, data = d) {
+    fit <- suppressWarnings(suppressMessages(lme4::lmer(formula, data)))
+    w <- capture_warnings(rec <- suppressMessages(spec_from_model(fit)))
+    list(w = w, rec = rec)
+  }
+  said <- function(n, columns, advice) paste0(
+    "spec_from_model(): the pilot holds only ", n, " combinations of the values of ", columns, ", ",
+    "but the returned specification treats them as separate terms. It therefore simulates ",
+    "conditions that the pilot did not have, and the power computed from it is not that of the ",
+    "pilot's design. ", advice)
+  one <- paste0(
+    "Refit the model with one factor column in place of them, whose levels are those combinations, ",
+    "or with numeric columns that hold all the contrasts of that factor, and call spec_from_model() ",
+    "again.")
+  each <- paste0(
+    "Refit the model with a factor column for each factor of the design in place of them, crossed ",
+    "with `*` where they interact, and call spec_from_model() again.")
+  # One column varies between subjects and the others within, so that no one factor holds them. The
+  # first model came back with twice the pilot's rows and the second with half of them, the latter
+  # with a warning about repeated trials of an item.
+  expect_identical(read(y ~ a + x + both + (1 | subject) + (1 | item))$w,
+                   said(4, "'a', 'x' and 'both'", each))
+  expect_identical(read(y ~ a + x1 + x2 + (1 | subject) + (1 | item))$w,
+                   said(4, "'a', 'x1' and 'x2'", each))
+  refit <- read(y ~ A * X + (1 | subject) + (1 | item))
+  expect_identical(refit$w, character(0))
+  expect_identical(nrow(simulate_design(refit$rec)), nrow(d))
+  # Only the second group had both conditions, which no specification can hold.
+  some <- d[d$a > 0 | d$x < 0, ]
+  expect_identical(read(y ~ A + X + (1 | subject) + (1 | item), some)$w, said(
+    3, "'A' and 'X'",
+    "A specification crosses such factors in full, so it cannot hold the pilot's design."))
+
+  # A condition coded as a factor for its fixed effect and as a number for its random slope.
+  expect_identical(read(y ~ X + (1 | subject) + (0 + x | subject) + (1 | item))$w,
+                   said(2, "'X' and 'x'", one))
+  refit <- read(y ~ x + (1 | subject) + (0 + x | subject) + (1 | item))
+  expect_identical(refit$w, character(0))
+  expect_identical(nrow(simulate_design(refit$rec)), nrow(d))
+  # Two factors with an empty cell, and a trend beside the factor that fixes it.
+  e <- expand.grid(item = 1:8, cond = 1:3, subject = 1:12)
+  e$drug <- factor(c("no", "yes", "yes")[e$cond])
+  e$dose <- factor(c("low", "low", "high")[e$cond])
+  e$f <- factor(e$cond)
+  e$z <- c(0, 1, 5)[e$cond]
+  e$y <- stats::rnorm(12)[e$subject] + stats::rnorm(8)[e$item] + stats::rnorm(288)
+  expect_identical(read(y ~ drug + dose + (1 | subject) + (1 | item), e)$w,
+                   said(3, "'drug' and 'dose'", one))
+  expect_identical(read(y ~ f + (1 | subject) + (0 + z | subject) + (1 | item), e)$w,
+                   said(3, "'f' and 'z'", one))
+  refit <- read(y ~ f + (1 | subject) + (1 | item), e)
+  expect_identical(refit$w, character(0))
+  expect_identical(nrow(simulate_design(refit$rec)), nrow(e))
+
+  # A list of subjects and a set of items fix the condition that rotates over them, as intended.
+  l <- expand.grid(item = 1:8, subject = 1:12)
+  l$group <- ifelse(l$subject %% 2 == 1, -1, 1)
+  l$set <- ifelse(l$item %% 2 == 1, -0.5, 0.5)
+  l$cond <- l$group * l$set
+  l$y <- stats::rnorm(12)[l$subject] + stats::rnorm(8)[l$item] + stats::rnorm(96)
+  turned <- read(y ~ cond + group + set + (1 | subject) + (1 | item), l)
+  expect_identical(turned$w, character(0))
+  expect_identical(nrow(simulate_design(turned$rec)), nrow(l))
+})
+
+test_that("trends over the conditions are not taken for repeated trials of an item", {
+  skip_if_not_installed("lme4")
+  set.seed(34)
+  d <- expand.grid(item = 1:8, session = 1:5, subject = 1:10)
+  d$lin <- d$session - 3
+  d$quad <- d$lin^2 - 2
+  d$y <- stats::rnorm(10)[d$subject] + stats::rnorm(8)[d$item] + stats::rnorm(400)
+  read <- function(formula) {
+    w <- capture_warnings(rec <- suppressMessages(
+      spec_from_model(suppressMessages(lme4::lmer(formula, d)))))
+    list(w = w, rec = rec)
+  }
+  head <- paste0("spec_from_model(): the pilot holds several observations per cell of its design ",
+                 "(400 observations in 80 cells), but the returned specification simulates one, so ",
+                 "the power computed from it is too low. ")
+  expect_identical(read(y ~ lin + quad + (1 | subject) + (1 | item))$w, paste0(
+    head, "The numeric columns 'lin' and 'quad' take only 5 combinations of values, as the ",
+    "contrasts of a factor do, and were read as continuous predictors. If they code a factor, refit ",
+    "the model with a factor column in their place, which can keep the same contrasts, and call ",
+    "spec_from_model() again."))
+  expect_identical(read(y ~ lin + (1 | subject) + (1 | item))$w, paste0(
+    head, "The numeric column 'lin' takes only 5 values, as a contrast of a factor does, and was ",
+    "read as a continuous predictor. If it codes a factor, refit the model with a factor column in ",
+    "its place, which can keep the same contrast, and call spec_from_model() again."))
+  # A covariate with a value of its own on every observation is not one of the contrasts.
+  d$z <- stats::rnorm(400)
+  expect_match(read(y ~ lin + z + (1 | subject) + (1 | item))$w,
+               "The numeric column 'lin' takes only 5 values", fixed = TRUE)
+  # Refitted so, the model has the same coefficients and the specification the pilot's rows.
+  d$f <- factor(d$session)
+  stats::contrasts(d$f, 2) <- cbind(lin = -2:2, quad = (-2:2)^2 - 2)
+  refit <- read(y ~ f + (1 | subject) + (1 | item))
+  expect_identical(refit$w, character(0))
+  expect_named(refit$rec$fixed$coefficients, c("flin", "fquad"))
+  expect_identical(nrow(simulate_design(refit$rec)), nrow(d))
+})
+
 # The crossed priming example, simulated in full and then cut down to the rows a pilot ran.
 # `keep` takes the data, whose `level` column holds each row's level index (0 or 1), and returns
 # the rows to keep. The pilot carries the outcome as the log of the shifted reaction time, which

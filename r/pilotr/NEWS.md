@@ -34,6 +34,16 @@
   `(1 | site/subject)`, whose variable `subject` it read as a design column, so
   that the call stopped or gained a spurious factor or predictor.
 
+* `spec_from_model()` reads numeric columns that hold the contrasts of one
+  factor, such as two 0/1 dummies for three conditions, as one factor. It read
+  each column by itself. Dummies became crossed factors, with a condition that
+  cannot exist and a power that was too high, and sum-coded columns became random
+  predictors, with a fraction of the pilot's observations. The data from
+  `model_data()` hold every factor of three or more levels in such columns. A
+  warning names columns that code the same conditions but cannot become one
+  factor, such as a condition coded as a factor for its fixed effect and as a
+  number for its random slope, and says how to refit the model.
+
 * `spec_from_model()` keeps a grouping factor named `item` as the items, as
   documented, where one with more levels than the participants became the
   subjects and the participants the items. A nested factor that holds the name

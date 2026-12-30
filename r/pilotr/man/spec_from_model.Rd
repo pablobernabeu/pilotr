@@ -158,13 +158,32 @@ data, one value per unit for a unit-level variable so that an unbalanced design 
 distort them. This is a heuristic, and a message reports it on every call. A genuine two-valued
 covariate has to be moved from \code{factors} to \code{predictors} by hand.
 
+A factor of three or more levels can be held in several numeric columns, as 0/1 dummies or as
+sum, Helmert or nested contrasts, which is how \code{\link[=model_data]{model_data()}} writes one. Such columns are
+recognised by their values. The contrasts of a factor of \code{k} levels are \code{k - 1} columns that take
+exactly \code{k} combinations of values and have full rank together with an intercept, which neither
+the contrasts of separate factors nor ordinary covariates do. When they are all constant within
+the same units, they become one factor, whose levels are the combinations and whose contrasts
+keep the names of the columns. The factor is named after them, as \code{b_c_level} for the columns \code{b}
+and \code{c}. A column that repeats the others, such as a dummy for the reference level, joins them.
+
+A warning names columns that code the same conditions but remain separate terms of the
+specification. They are contrasts that differ in the units within which they are constant, as in
+a design with one factor between and one within subjects whose interaction has a column named
+otherwise than \code{a_b}, factors of which some levels never occurred together, and a numeric column
+that the levels of the factors fix. The specification crosses such terms, so that it simulates
+conditions the pilot did not have, and the warning says how to refit the model. A trend over
+several conditions, coded in fewer columns than the conditions need, is read as a continuous
+predictor. Where the specification loses observations for that reason, a warning asks for a
+factor column in its place.
+
 A column is placed as \code{between} a unit when it holds one value within every member of that unit,
 and as \code{vary_within} when it takes several values inside every unit. The same test gives a
 continuous predictor its \code{varies_by}, which becomes \code{"observation"} when the predictor varies
 inside every unit. A model that codes one factor twice, once as a factor for its fixed effect and
 once as a numeric contrast for a random slope, gives two separate specification terms, because
 the two columns are separate columns in the model frame and nothing in the fit ties them
-together.
+together. The warning just described then asks for a refit with one coding in both places.
 
 Two or more factors placed between the same unit become one factor whose levels are their
 cells, and a message says so. The first-listed factor varies slowest, and each label joins the
