@@ -402,6 +402,45 @@ test_that("model_data() matches labels that a CSV file gave back as numbers or b
   expect_no_warning(model_data(spec, d[0, ]))
 })
 
+test_that("model_data() warns about a level that read.csv() turned into missing values", {
+  labelled <- function(levels) list(
+    name = "labels", seed = 4, units = list(subject = list(n = 3)),
+    factors = list(list(name = "f", levels = levels,
+                        contrasts = list(u = c(-0.5, 0.5, 0)[seq_along(levels)]),
+                        vary_within = "subject")),
+    fixed = list(intercept = 0, coefficients = list(u = 1)), random = list(),
+    response = list(family = "gaussian", name = "y", sigma = 1))
+  path <- tempfile(fileext = ".csv")
+  on.exit(unlink(path))
+  # The rows of the level 'NA' lost their contrasts without a word.
+  spec <- labelled(c("NA", "word"))
+  utils::write.csv(simulate_design(spec), path, row.names = FALSE)
+  w <- capture_warnings(u <- model_data(spec, utils::read.csv(path))$u)
+  expect_identical(w, paste0(
+    "model_data(): the column 'f' has missing values and lacks the level 'NA' of that factor, so its ",
+    "contrast columns are missing in those rows. If the data come from a file, the label may have ",
+    "been read as a missing value, which read.csv() does with 'NA'. Read the file with ",
+    "read.csv(file, na.strings = \"\") to keep it."))
+  expect_identical(u, rep(c(NA, 0.5), 3))
+  # The advice holds, and read.csv() keeps the labels that pandas also reads as missing.
+  kept <- utils::read.csv(path, na.strings = "")
+  expect_identical(expect_no_warning(model_data(spec, kept))$u, rep(c(-0.5, 0.5), 3))
+  spec <- labelled(c("None", "null"))
+  utils::write.csv(simulate_design(spec), path, row.names = FALSE)
+  expect_identical(expect_no_warning(model_data(spec, utils::read.csv(path)))$u,
+                   rep(c(-0.5, 0.5), 3))
+  # Several levels are named together. Missing values beside every level, or a level that a part of
+  # the data lacks, say nothing about the reader.
+  spec <- labelled(c("a", "b", "c"))
+  d <- simulate_design(spec)
+  expect_no_warning(model_data(spec, d[d$f != "b", ]))
+  some <- d
+  some$f[1] <- NA
+  expect_no_warning(model_data(spec, some))
+  d$f[d$f != "a"] <- NA
+  expect_warning(model_data(spec, d), "lacks the levels 'b' and 'c' of that factor", fixed = TRUE)
+})
+
 test_that("model_data() and model_formula() read a specification from its path", {
   # Both documented `spec` as a path or a list, as the other entry points do, and stopped with
   # "subscript out of bounds" on a path. The Python twin's ports read one.

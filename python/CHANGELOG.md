@@ -45,7 +45,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `model_data` matches labels such as '1' and '2', '01' and '02' or 'true' and
   'false' in a data frame that `pandas.read_csv` read as numbers or booleans, by
   the R package's rule. Their contrast columns were `nan` in every row, without a
-  warning. A column without a single level of its factor now draws one.
+  warning. A column without a single level of its factor now draws one. So does a
+  column with missing values that lacks one of the levels, as when
+  `pandas.read_csv` has read a level called 'None', 'NA' or 'null' as missing. The
+  contrasts of its rows were `nan` without a warning.
 
 ## [0.4.0] - 2026-11-22
 

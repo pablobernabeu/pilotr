@@ -201,6 +201,15 @@ _NO_LEVEL = (
     "columns are missing in every row. If the data come from a file, read the column as text.")
 
 
+# The warning for a level that a file's reader may have turned into missing values. The R twin names
+# read.csv(), which does so with 'NA' alone.
+_LOST_LEVEL = (
+    "model_data(): the column '%s' has missing values and lacks the level%s %s of that factor, so "
+    "its contrast columns are missing in those rows. If the data come from a file, the label may "
+    "have been read as a missing value, which pandas.read_csv does with 'NA', 'None', 'null' and "
+    "others. Read the file with keep_default_na=False and na_values=[''] to keep it.")
+
+
 def _level_index(levels):
     """A function giving a label's index among `levels`, or None for one missing or unknown.
 
@@ -261,7 +270,10 @@ def model_data(spec, dataset):
         A DataFrame is copied, so the one given is left as it was. Labels that `pandas.read_csv`
         turned into numbers or booleans, such as ``1`` for ``"1"`` or ``"01"``, are matched to
         their levels. A column without a single level of its factor draws a warning, since the
-        contrast columns are then ``nan`` in every row.
+        contrast columns are then ``nan`` in every row. So does a column with missing values that
+        lacks one of the levels, since `pandas.read_csv` reads levels called ``"NA"``, ``"None"``
+        or ``"null"``, among others, as missing. With ``keep_default_na=False`` and
+        ``na_values=[""]``, it keeps them.
 
     Returns
     -------
@@ -306,6 +318,14 @@ def _model_data(spec, dataset):
         if idx and all(i is None for i in idx):
             warnings.warn(_NO_LEVEL % (f["name"], _name_list(["'%s'" % v for v in f["levels"]])),
                           UserWarning, stacklevel=3)
+        else:
+            # A column that lacks a level without holding missing values, as a part of the data can,
+            # draws no warning, and neither does one that has missing values and every level.
+            seen = set(idx)
+            absent = ["'%s'" % v for i, v in enumerate(f["levels"]) if i not in seen]
+            if absent and d[f["name"]].isna().any():
+                warnings.warn(_LOST_LEVEL % (f["name"], "s" if len(absent) > 1 else "",
+                                             _name_list(absent)), UserWarning, stacklevel=3)
         index.append(idx)
     for f, idx in zip(factors, index):
         for col, values in f["contrasts"].items():

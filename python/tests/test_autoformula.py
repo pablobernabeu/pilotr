@@ -269,6 +269,48 @@ def test_model_data_warns_when_no_value_of_a_column_is_a_level(pd):
     assert math.isnan(u[2]) and math.isnan(u[5])
 
 
+@pytest.mark.parametrize("label", ["None", "NA", "null", "n/a"])
+def test_model_data_warns_about_a_level_that_pandas_read_as_missing(pd, label, tmp_path):
+    # The rows of a level called 'None' lost their contrasts without a word. R's read.csv() does the
+    # same with 'NA' alone, for which the R twin's test-core.R holds the same case.
+    from pilotr import model_data
+    spec = _labelled([label, "word"])
+    path = str(tmp_path / "sim.csv")
+    simulate(spec).to_csv(path)
+    with pytest.warns(UserWarning) as caught:
+        u = model_data(spec, pd.read_csv(path))["u"].tolist()
+    assert [str(w.message) for w in caught] == [
+        "model_data(): the column 'f' has missing values and lacks the level '%s' of that factor, "
+        "so its contrast columns are missing in those rows. If the data come from a file, the "
+        "label may have been read as a missing value, which pandas.read_csv does with 'NA', "
+        "'None', 'null' and others. Read the file with keep_default_na=False and na_values=[''] "
+        "to keep it." % label]
+    assert os.path.basename(caught[0].filename) == os.path.basename(__file__)
+    assert u[1::2] == [0.5] * 3 and all(math.isnan(v) for v in u[::2])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", UserWarning)
+        kept = pd.read_csv(path, keep_default_na=False, na_values=[""])
+        assert model_data(spec, kept)["u"].tolist() == [-0.5, 0.5] * 3
+
+
+def test_model_data_says_nothing_of_a_level_that_a_part_of_the_data_lacks(pd):
+    # Missing values beside every level, or a level that a part of the data lacks, say nothing about
+    # the reader. Several levels are named together.
+    from pilotr import model_data
+    spec = _labelled(["a", "b"])
+    spec["factors"][0].update(levels=["a", "b", "c"], contrasts={"u": [-0.5, 0.5, 0]})
+    d = pd.DataFrame(simulate(spec).rows)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", UserWarning)
+        model_data(spec, d[d["f"] != "b"])
+        some = d.copy()
+        some.loc[0, "f"] = None
+        assert math.isnan(model_data(spec, some)["u"][0])
+    d["f"] = [v if v == "a" else None for v in d["f"]]
+    with pytest.warns(UserWarning, match="lacks the levels 'b' and 'c' of that factor"):
+        model_data(spec, d)
+
+
 def test_model_data_takes_a_data_frame_and_leaves_it_as_it_was(pd):
     from pilotr import model_data
     spec = pilotr_example("crossed_mixed_rt")

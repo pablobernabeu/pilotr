@@ -79,7 +79,9 @@
 #' @param d A simulated data set, as returned by [simulate_design()], or read back from a file.
 #'   Labels that `read.csv()` turned into numbers or booleans, such as `1` for `"1"` or `"01"`,
 #'   are matched to their levels. A column without a single level of its factor draws a warning,
-#'   since the contrast columns are then `NA` in every row.
+#'   since the contrast columns are then `NA` in every row. So does a column with missing values
+#'   that lacks one of the levels, since `read.csv()` reads a level called `"NA"` as missing.
+#'   `read.csv(file, na.strings = "")` keeps it.
 #' @return The data frame `d` augmented with the `.y` response column and the contrast and
 #'   interaction columns required by the auto-derived model.
 #' @examples
@@ -101,11 +103,23 @@ model_data <- function(spec, d) {
   # written, because a contrast column may carry its own factor's name, and writing it replaced
   # the labels that the factor's later columns are matched against, which left them NA.
   idx <- lapply(spec[["factors"]], function(f) {
-    at <- .level_index(d[[f[["name"]]]], f[["levels"]])
+    labels <- d[[f[["name"]]]]
+    at <- .level_index(labels, f[["levels"]])
+    absent <- f[["levels"]][!seq_along(f[["levels"]]) %in% at]
     if (length(at) && all(is.na(at)))
       warning("model_data(): no value of the column '", f[["name"]], "' is a level of that factor (",
               .name_list(sprintf("'%s'", f[["levels"]])), "), so its contrast columns are missing ",
               "in every row. If the data come from a file, read the column as text.",
+              call. = FALSE)
+    # read.csv() reads the label 'NA' as a missing value. A column that lacks a level without holding
+    # missing values, as a part of the data can, draws no warning, and neither does one that has
+    # missing values and every level.
+    else if (length(absent) && anyNA(labels))
+      warning("model_data(): the column '", f[["name"]], "' has missing values and lacks the level",
+              if (length(absent) > 1L) "s", " ", .name_list(sprintf("'%s'", absent)), " of that ",
+              "factor, so its contrast columns are missing in those rows. If the data come from a ",
+              "file, the label may have been read as a missing value, which read.csv() does with ",
+              "'NA'. Read the file with read.csv(file, na.strings = \"\") to keep it.",
               call. = FALSE)
     at
   })

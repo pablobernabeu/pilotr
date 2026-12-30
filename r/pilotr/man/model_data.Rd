@@ -13,7 +13,9 @@ validates it.}
 \item{d}{A simulated data set, as returned by \code{\link[=simulate_design]{simulate_design()}}, or read back from a file.
 Labels that \code{read.csv()} turned into numbers or booleans, such as \code{1} for \code{"1"} or \code{"01"},
 are matched to their levels. A column without a single level of its factor draws a warning,
-since the contrast columns are then \code{NA} in every row.}
+since the contrast columns are then \code{NA} in every row. So does a column with missing values
+that lacks one of the levels, since \code{read.csv()} reads a level called \code{"NA"} as missing.
+\code{read.csv(file, na.strings = "")} keeps it.}
 }
 \value{
 The data frame \code{d} augmented with the \code{.y} response column and the contrast and

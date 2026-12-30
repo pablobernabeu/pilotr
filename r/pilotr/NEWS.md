@@ -77,6 +77,9 @@
   '02' in a data frame that `read.csv()` read as booleans or numbers, by the same
   rule as the Python package. Their contrast columns were `NA` in every row,
   without a warning. A column without a single level of its factor now draws one.
+  So does a column with missing values that lacks one of the levels, as when
+  `read.csv()` has read a level called 'NA' as missing. The contrasts of its rows
+  were `NA` without a warning.
 
 * `brms_bridge()` and `generate_design_analysis()` refuse a specification in
   which a column of the model, a grouping factor or the response has a name that
