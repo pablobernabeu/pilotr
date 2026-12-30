@@ -711,6 +711,75 @@
   factors
 }
 
+# The factor `f` between the units `unit` ('subject' or 'item'), with its levels nested in the groups
+# of a grouping factor over the same units when the pilot varied it inside them.
+#
+# A specification allocates a between factor and a grouping factor by the same blocks of units, so
+# that whole groups fall into one level. That is the design of a pilot which assigned whole sites to
+# a condition. In a pilot with every condition at every site, it confounds the condition with the
+# sites, and an effect with a power of 0.88 came back with one of 0.12 in a simulated example.
+# Written with one level for each group and level, the groups varying slowest, the factor gives every
+# group all of the pilot's levels, for any number of units, as in the last of the worked encodings
+# in SPEC.md. The contrasts repeat from group to group under the same names, so that the keys of the
+# coefficients still name columns.
+#
+# The encoding holds one grouping factor whose groups each have every level in equal numbers. Any
+# other pilot that varied the factor inside its groups keeps the plain factor, with a warning. The
+# shares are called unequal when the levels are compared, within groups, with less than 80% of the
+# precision that equal numbers would give, as with three units at one level for each at another. A
+# pilot whose levels are each in one group, several to a group, needs no other encoding when the
+# blocks give each group as many levels as it had.
+#
+# `n` is the number of units in the specification. `groups` holds the group of each unit of the pilot
+# for every grouping factor over the units, and `level` the unit's level of `f` as a number.
+.nest_levels <- function(f, unit, n, groups, level) {
+  k_level <- length(f[["levels"]])
+  tabs <- lapply(groups, function(g) unclass(table(factor(g), factor(level, seq_len(k_level)))))
+  within <- vapply(tabs, function(tab) any(rowSums(tab > 0) > 1), logical(1))
+  if (!any(within)) return(f)
+  tab <- tabs[[1L]]
+  k_group <- nrow(tab)
+  equal <- sum(k_level^2 / rowSums(1 / tab)) / sum(tab)
+  units <- paste0(unit, "s")
+  what <- paste0("'", f[["name"]], "'")
+  reason <- if (length(tabs) > 1L)
+    paste0("the ", units, " are in the groups of ", .name_list(sprintf("'%s'", names(tabs))))
+  else if (any(tab == 0)) {
+    block <- function(k) ((seq_len(n) - 1) * k) %/% n
+    held <- rowSums(table(factor(block(k_group), seq_len(k_group) - 1), block(k_level)) > 0)
+    if (all(colSums(tab > 0) == 1) && k_level %% k_group == 0 &&
+        identical(sort(unname(held)), sort(unname(rowSums(tab > 0))))) return(f)
+    paste0("some groups of '", names(tabs), "' lack some of the levels")
+  } else if (equal < 0.8)
+    paste0("the groups of '", names(tabs), "' hold the levels in unequal numbers")
+  else if (n < k_group * k_level)
+    paste0(n, " ", units, " are too few for ", k_level, " levels in each of ", k_group, " groups")
+  if (!is.null(reason)) {
+    in_groups <- .name_list(sprintf("'%s'", names(tabs)[within]))
+    warning("spec_from_model(): in the pilot, ", what, " varied within the groups of ", in_groups,
+            ", but the returned specification assigns the ", units, " to both in blocks, ",
+            if (all(vapply(tabs[within], nrow, integer(1)) >= k_level))
+              "so that whole groups fall into one level. "
+            else "so that a group holds only some of the levels. ",
+            "The effect of ", what, " is then confounded with the differences between the groups, ",
+            "and the power computed from the specification is not that of the pilot's design. ",
+            "Levels nested in the groups avoid that when a single grouping factor has every level ",
+            "in every group in similar numbers, but here ", reason, ". The last of the worked ",
+            "encodings in SPEC.md shows how to write such levels by hand.", call. = FALSE)
+    return(f)
+  }
+  message("spec_from_model() nested the levels of ", what, " in the groups of '", names(tabs),
+          "', since every group of the pilot holds every level. The factor has ",
+          k_group * k_level, " levels, ", k_level, " for each of the ", k_group, " groups, which ",
+          "gives every group all of the pilot's levels. The levels go with that number of groups, ",
+          "so a change to random$", .quoted(names(tabs)), "$n needs them written again (see the ",
+          "last of the worked encodings in SPEC.md).")
+  group <- paste0(names(tabs), formatC(seq_len(k_group), width = nchar(k_group), flag = "0"))
+  f[["levels"]] <- make.unique(paste(rep(group, each = k_level), f[["levels"]], sep = "."))
+  f[["contrasts"]] <- lapply(f[["contrasts"]], rep, times = k_group)
+  f
+}
+
 # One grouping factor's random-effect entry, merged across the VarCorr blocks that belong to it.
 #
 # A `||` term splits one grouping factor across several VarCorr blocks, named "g", "g.1" and so
@@ -986,6 +1055,27 @@
 #' under the names the fit gave them, so each coefficient the fit estimated, interactions
 #' included, still names a column. Every cell then receives units, in equal numbers whenever the
 #' number of units is a multiple of the number of cells.
+#'
+#' A specification allocates a between factor and an additional grouping factor over the same unit
+#' by the same blocks of units, so that whole groups fall into one level. That is the design of a
+#' pilot that assigned whole groups to a level, such as whole sites to a condition. Where every
+#' group of the pilot holds every level instead, as in a trial with both conditions at each site or
+#' in matched item sets, the returned factor has its levels nested in the groups. It has one level
+#' for each group and level of the pilot, such as `site1.control` and `site1.treatment`, and its
+#' contrasts repeat from group to group under their own names. Each group then holds every level, in
+#' numbers that differ by one unit at most, and a message says so. The levels are tied to the number
+#' of groups, so a change to `random$site$n` in the returned specification also means writing the
+#' levels and the contrasts for the new number, as in the last of the worked encodings in the
+#' specification (`spec/SPEC.md`). `n_subject` and `n_item` change the size of the groups and leave
+#' their number as it is.
+#'
+#' That encoding suits one grouping factor whose groups hold the levels in similar numbers. It
+#' cannot hold a pilot in which some groups lacked a level, in which the levels had clearly unequal
+#' shares within the groups (three units to one, for example) or whose units two or more additional
+#' factors group, and it needs at least one unit for each group and level. In these cases, the
+#' factor comes back with the pilot's levels, and a warning says that its effect is confounded with
+#' the differences between the groups, so that the power computed from the specification is not that
+#' of the pilot's design.
 #'
 #' Interactions need one further step. lme4 writes the interaction of two model-frame columns as
 #' `a:b`, which is already the specification's convention, but [model_data()] gives an
@@ -1441,7 +1531,23 @@ spec_from_model <- function(fit, name = NULL, seed = 1, n_subject = NULL, n_item
     warning(.shared_coding_warning(shared, mixed = length(unique(placed[shared$columns])) > 1L,
                                    numeric = any(shared$columns %in% names(numbers))),
             call. = FALSE)
+
+  # ---- factors between the same unit ----
+  # They become one factor of cells, whose levels are then nested in the groups of an additional
+  # grouping factor over the unit where the pilot varied them inside its groups.
+  apart <- factors
   factors <- .combine_between(factors, c(used, yname))
+  for (unit in unique(over)) {
+    here <- function(fs) which(vapply(fs, function(f) identical(f[["between"]], unit), logical(1)))
+    if (!length(here(factors))) next
+    cell <- 1L
+    for (f in apart[here(apart)])
+      cell <- (cell - 1L) * length(f[["levels"]]) + read[[f[["name"]]]][["index"]]
+    once <- !duplicated(flist[[unit_group[[unit]]]])
+    at <- here(factors)
+    factors[[at]] <- .nest_levels(factors[[at]], unit, units[[unit]][["n"]],
+                                  lapply(flist[names(over)[over == unit]], `[`, once), cell[once])
+  }
   # Every name the specification gives to a column besides the units' own.
   taken <- c(mapping, yname, vapply(factors, function(f) f[["name"]], character(1)),
              unlist(lapply(factors, function(f) names(f[["contrasts"]]))),

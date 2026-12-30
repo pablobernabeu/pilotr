@@ -370,6 +370,170 @@ test_that("factors between items combine too, keeping each cell's contrasts and 
                                      Bb3 = c(0, 0, 1, 0, 0, 1)))
 })
 
+# A pilot of `n` subjects in `k` sites, four trials each, whose subjects take the levels that `level`
+# gives them, as numbers from 1, given their number within the site and the number of the site.
+sfm_sites <- function(level, n = 48, k = 4) {
+  set.seed(21)
+  d <- expand.grid(trial = 1:4, subject = seq_len(n))
+  d$site <- (d$subject - 1) %/% (n / k) + 1
+  at <- level((d$subject - 1) %% (n / k) + 1, d$site)
+  d$group <- factor(letters[at])
+  d$num <- at - 1.5
+  d$y <- stats::rnorm(k, 0, 0.6)[d$site] + stats::rnorm(n, 0, 0.5)[d$subject] +
+    0.5 * (at == 2) + stats::rnorm(4 * n)
+  d
+}
+
+# The specification read off `formula` fitted to `d`, with the messages and warnings of the call and,
+# as `held`, the number of units that each group of `by` holds at each combination of the contrasts.
+sfm_nested <- function(formula, d, by = "site", ...) {
+  fit <- suppressWarnings(suppressMessages(lme4::lmer(formula, d)))
+  warned <- capture_warnings(out <- sfm_said(spec_from_model(fit, ...)))
+  sim <- model_data(out$value, simulate_design(out$value))
+  sim <- sim[!duplicated(sim[[out$value$random[[by]]$over]]), ]
+  contrasts <- unlist(lapply(out$value$factors, function(f) names(f$contrasts)))
+  held <- unclass(table(sim[[by]], interaction(sim[contrasts], drop = TRUE)))
+  list(rec = out$value, said = out$said, warned = warned,
+       held = matrix(held, nrow(held)))
+}
+
+test_that("a factor that the pilot varied inside each site comes back nested in the sites", {
+  skip_if_not_installed("lme4")
+  # Half of each site's subjects are in each group. The factor and the sites were both allocated in
+  # blocks, so that sites 1 and 2 held one group and sites 3 and 4 the other, without a word.
+  d <- sfm_sites(function(i, site) 1 + (i > 6))
+  for (f in list(y ~ group + (1 | site/subject), y ~ group + (1 | site) + (1 | subject),
+                 y ~ num + (1 + num | site) + (1 | subject))) {
+    out <- sfm_nested(f, d)
+    expect_identical(out$warned, character(0))
+    expect_identical(out$held, matrix(6L, 4, 2))
+    expect_length(out$rec$factors, 1L)
+    expect_identical(out$rec$factors[[1]]$between, "subject")
+  }
+  expect_identical(names(out$rec$random$site$slopes), "num")
+  # The groups vary slowest, and the contrast repeats under the name that keys its coefficient.
+  out <- sfm_nested(y ~ group + (1 | site/subject), d, sesoi = c(groupb = 0.4))
+  expect_identical(out$rec$factors[[1]]$levels, paste0("site", rep(1:4, each = 2), c(".a", ".b")))
+  expect_identical(out$rec$factors[[1]]$contrasts, list(groupb = rep(c(0, 1), 4)))
+  expect_identical(out$rec$fixed$coefficients, list(groupb = 0.4))
+  expect_true(any(out$said == paste0(
+    "spec_from_model() nested the levels of 'group' in the groups of 'site', since every group of ",
+    "the pilot holds every level. The factor has 8 levels, 2 for each of the 4 groups, which gives ",
+    "every group all of the pilot's levels. The levels go with that number of groups, so a change ",
+    "to random$site$n needs them written again (see the last of the worked encodings in SPEC.md).")))
+  # A number of subjects that is not a multiple of the levels keeps both groups at every site.
+  for (n in c(8, 30, 101)) {
+    held <- sfm_nested(y ~ group + (1 | site/subject), d, n_subject = n)$held
+    expect_identical(sum(held), as.integer(n))
+    expect_lte(max(held) - min(held), 1L)
+  }
+  # Three groups at each of two sites, and as many labels of two digits as twelve sites need.
+  three <- sfm_nested(y ~ group + (1 | site/subject), sfm_sites(function(i, site) 1 + i %% 3, k = 2))
+  expect_identical(three$held, matrix(8L, 2, 3))
+  twelve <- sfm_nested(y ~ group + (1 | site/subject), sfm_sites(function(i, site) 1 + i %% 2, k = 12))
+  expect_identical(twelve$rec$factors[[1]]$levels[c(1, 24)], c("site01.a", "site12.b"))
+  # Shares of two to one are near enough to equal ones.
+  uneven <- sfm_nested(y ~ group + (1 | site/subject), sfm_sites(function(i, site) 1 + (i > 8)))
+  expect_identical(uneven$warned, character(0))
+  expect_identical(uneven$held, matrix(6L, 4, 2))
+})
+
+test_that("item sets that hold an item of each condition keep both in every set", {
+  skip_if_not_installed("lme4")
+  set.seed(22)
+  d <- expand.grid(item = 1:24, subject = 1:12)
+  d$set <- (d$item - 1) %/% 2 + 1
+  d$rel <- factor(ifelse(d$item %% 2 == 1, "rel", "unr"))
+  d$y <- stats::rnorm(12)[d$set] + stats::rnorm(24)[d$item] + stats::rnorm(12)[d$subject] +
+    stats::rnorm(288)
+  # Sets 1 to 6 came back with related items only and sets 7 to 12 with unrelated ones.
+  for (f in list(y ~ rel + (1 | subject) + (1 | set/item),
+                 y ~ rel + (1 | subject) + (1 | set) + (1 | item))) {
+    out <- sfm_nested(f, d, by = "set")
+    expect_identical(out$warned, character(0))
+    expect_identical(out$rec$factors[[1]]$between, "item")
+    expect_identical(out$held, matrix(1L, 12, 2))
+  }
+  expect_identical(sfm_nested(f, d, by = "set", n_item = 48)$held, matrix(2L, 12, 2))
+  # Half as many items cannot give each of the twelve sets both conditions.
+  few <- sfm_nested(f, d, by = "set", n_item = 12)
+  expect_match(few$warned, "but here 12 items are too few for 2 levels in each of 12 groups",
+               fixed = TRUE)
+  expect_identical(few$rec$factors[[1]]$levels, c("rel", "unr"))
+})
+
+test_that("the cells of two factors between subjects nest in the sites too", {
+  skip_if_not_installed("lme4")
+  d <- sfm_sites(function(i, site) 1 + i %% 2)
+  d$A <- d$group
+  d$B <- factor(c("x", "y")[1 + ((d$subject - 1) %/% 2) %% 2])
+  out <- sfm_nested(y ~ A * B + (1 | site) + (1 | subject), d)
+  expect_identical(out$warned, character(0))
+  expect_length(out$rec$factors, 1L)
+  expect_identical(out$rec$factors[[1]]$levels[1:5],
+                   c("site1.a.x", "site1.a.y", "site1.b.x", "site1.b.y", "site2.a.x"))
+  expect_identical(out$rec$factors[[1]]$contrasts,
+                   list(Ab = rep(c(0, 0, 1, 1), 4), By = rep(c(0, 1), 8)))
+  expect_identical(out$held, matrix(3L, 4, 4))
+})
+
+test_that("a pilot that assigned whole sites to a condition comes back as it did", {
+  skip_if_not_installed("lme4")
+  whole <- sfm_nested(y ~ group + (1 | site/subject), sfm_sites(function(i, site) 1 + site %% 2))
+  expect_identical(whole$warned, character(0))
+  expect_false(any(grepl("nested", whole$said, fixed = TRUE)))
+  expect_identical(whole$rec$factors, list(list(
+    name = "group", levels = c("a", "b"), contrasts = list(groupb = c(0, 1)), between = "subject")))
+  expect_identical(whole$held, cbind(c(12L, 12L, 0L, 0L), c(0L, 0L, 12L, 12L)))
+  # Levels that each belong to one site, two to a site, are allocated so by the blocks as well.
+  own <- sfm_nested(y ~ group + (1 | site/subject),
+                    sfm_sites(function(i, site) 2 * site - i %% 2))
+  expect_identical(own$warned, character(0))
+  expect_identical(own$rec$factors[[1]]$levels, letters[1:8])
+  expect_identical(rowSums(own$held > 0), rep(2, 4))
+})
+
+test_that("spec_from_model warns when the sites cannot hold the pilot's assignment", {
+  skip_if_not_installed("lme4")
+  warned <- function(reason, whole = TRUE, groups = "'site'") paste0(
+    "spec_from_model(): in the pilot, 'group' varied within the groups of ", groups, ", but the ",
+    "returned specification assigns the subjects to both in blocks, so that ",
+    if (whole) "whole groups fall into one level. " else "a group holds only some of the levels. ",
+    "The effect of 'group' is then confounded with the differences between the groups, and the ",
+    "power computed from the specification is not that of the pilot's design. Levels nested in the ",
+    "groups avoid that when a single grouping factor has every level in every group in similar ",
+    "numbers, but here ", reason, ". The last of the worked encodings in SPEC.md shows how to write ",
+    "such levels by hand.")
+  read <- function(level, ..., formula = y ~ group + (1 | site) + (1 | subject), data = identity)
+    sfm_nested(formula, data(sfm_sites(level)), ...)
+  # One site without the second group, and sites that each hold two of three groups.
+  lacking <- "some groups of 'site' lack some of the levels"
+  one <- read(function(i, site) ifelse(site == 1, 1, 1 + i %% 2))
+  expect_identical(one$warned, warned(lacking))
+  expect_identical(one$rec$factors[[1]]$levels, c("a", "b"))
+  expect_identical(read(function(i, site) 1 + (site + i %% 2) %% 3)$warned, warned(lacking))
+  # Three subjects in one group for each in the other.
+  expect_identical(read(function(i, site) 1 + (i > 9))$warned,
+                   warned("the groups of 'site' hold the levels in unequal numbers"))
+  # Too few subjects for each site to hold both, as when their number is lowered.
+  expect_identical(read(function(i, site) 1 + i %% 2, n_subject = 6)$warned,
+                   warned("6 subjects are too few for 2 levels in each of 4 groups"))
+  two <- function(d) { d$site <- (d$site + 1) %/% 2; d }
+  expect_identical(read(function(i, site) 1 + i %% 3, n_subject = 5, data = two)$warned,
+                   warned("5 subjects are too few for 3 levels in each of 2 groups", whole = FALSE))
+  # Sites in regions. The warning names the grouping factors inside which the factor varied, and a
+  # factor assigned to whole regions, and so to whole sites, draws none.
+  regions <- function(d) { d$region <- (d$site + 1) %/% 2; d }
+  f <- y ~ group + (1 | region) + (1 | site) + (1 | subject)
+  both <- "the subjects are in the groups of 'site' and 'region'"
+  expect_identical(read(function(i, site) 1 + i %% 2, formula = f, data = regions)$warned,
+                   warned(both, groups = "'site' and 'region'"))
+  expect_identical(read(function(i, site) 1 + site %% 2, formula = f, data = regions)$warned,
+                   warned(both, groups = "'region'"))
+  expect_identical(read(function(i, site) 1 + (site > 2), formula = f, data = regions)$warned,
+                   character(0))
+})
+
 # Contrasts of a factor of `k` levels, as named columns.
 sfm_dummies <- function(k) stats::setNames(
   lapply(2:k, function(j) as.numeric(seq_len(k) == j)), paste0("d", 2:k))

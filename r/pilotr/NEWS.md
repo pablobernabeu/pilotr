@@ -34,6 +34,17 @@
   `(1 | site/subject)`, whose variable `subject` it read as a design column, so
   that the call stopped or gained a spurious factor or predictor.
 
+* `spec_from_model()` keeps the design of a pilot in which every group holds every
+  level of a between factor, such as a trial with both conditions at each site,
+  written with `(1 | site/subject)` or with `(1 | site) + (1 | subject)`, or
+  matched item sets. The specification assigned whole sites to one condition,
+  without a warning, so that an effect with a power of 0.88 in the pilot's design
+  came back with one of 0.12 in a simulated example. The levels of the factor are
+  now nested in the groups, as in the last of the worked encodings in `SPEC.md`.
+  Where that encoding cannot hold the pilot, as when some sites lacked a
+  condition, a warning says so. A pilot that assigned whole groups to a level is
+  read as it was.
+
 * `spec_from_model()` reads numeric columns that hold the contrasts of one
   factor, such as two 0/1 dummies for three conditions, as one factor. It read
   each column by itself. Dummies became crossed factors, with a condition that
