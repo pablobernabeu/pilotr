@@ -249,14 +249,20 @@ def _rows(curve, effect):
     """The rows to fit, after selecting a focal effect if one was named.
 
     R's ``sweep_spec()`` over the coefficient called 'effect' leads with a column of that name, so
-    a leading column of numbers holds the swept values and is passed over for another one.
+    a leading column of numbers holds the swept values and is passed over for another one. In the
+    curve of R's ``power_mixed()``, the column of focal effects has the same name. A CSV or JSON
+    file cannot keep two columns of one name, and R and pandas both call the second 'effect.1'.
     """
     if effect is None:
         return list(range(len(curve)))
     cols = _columns(curve)
-    col = [c for c in _EFFECT_COLUMNS if c in cols]
-    if len(col) > 1 and all(_is_real(r.get(cols[0], 0)) for r in curve):
-        col = [c for c in col if c != cols[0]]
+    known = list(_EFFECT_COLUMNS)
+    swept = cols[0] in known and all(_is_real(r.get(cols[0], 0)) for r in curve)
+    if swept:
+        known.insert(known.index(cols[0]) + 1, cols[0] + ".1")
+    col = [c for c in known if c in cols]
+    if swept and len(col) > 1:
+        col.remove(cols[0])
     if not col:
         raise ValueError("`curve` has no 'effect' or 'param' column to select a focal effect from.")
     have = [str(r.get(col[0])) for r in curve]
@@ -404,8 +410,9 @@ def solve_curve(curve, target, x=None, y=None, n=None, effect=None,
     effect : str, optional
         Which focal effect to solve for, when the curve holds more than one. Matched against
         the `effect` or `param` column, and not against a leading column of swept values that has
-        one of these names. `None`, the default, uses every record, which is correct only when
-        the curve holds one effect.
+        one of these names. In a curve that R wrote to a CSV or JSON file, the column behind such
+        a leading column is called `effect.1` or `param.1`, and is read as well. `None`, the
+        default, uses every record, which is correct only when the curve holds one effect.
     transform : str, optional
         The scale the swept value is fitted on: `"sqrt"` (the default, for a sample size),
         `"identity"` or `"log"`.

@@ -34,8 +34,9 @@ present.}
 
 \item{effect}{Which focal effect to solve for, when the curve holds more than one. Matched
 against the \code{effect} or \code{param} column, and not against a leading column of swept values that
-has one of these names. \code{NULL}, the default, uses every row, which is correct only when the
-curve holds one effect.}
+has one of these names. In a curve read back from a CSV or JSON file, the column behind such a
+leading column is called \code{effect.1} or \code{param.1}, and is read as well. \code{NULL}, the default,
+uses every row, which is correct only when the curve holds one effect.}
 
 \item{transform}{The scale the swept value is fitted on: \code{"sqrt"} (the default, for a sample
 size), \code{"identity"} or \code{"log"}.}

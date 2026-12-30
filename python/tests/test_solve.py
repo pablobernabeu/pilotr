@@ -320,6 +320,29 @@ def test_a_swept_coefficient_named_effect_is_not_taken_for_the_focal_effect():
                        transform="identity")["value"] == s["value"]
 
 
+@pytest.mark.parametrize("swept", ["effect", "param"])
+def test_the_second_of_two_columns_of_one_name_is_found_under_the_name_a_file_gives_it(
+        swept, tmp_path):
+    # R's sweep_spec() over the coefficient called 'effect' gives the curve of power_mixed() two
+    # columns 'effect'. pandas reads the second of a CSV file as 'effect.1', the name that R's
+    # jsonlite writes, and the focal effect was then looked for among the swept values.
+    rows = [(e, name, p) for e, power in ((0.2, 0.19), (0.4, 0.45), (0.6, 0.72), (0.8, 0.9))
+            for name, p in (("effect", power), ("other", 0.05))]
+    alone = [{swept: e, "power": p, "n_sims": 200} for e, name, p in rows if name == "effect"]
+    solved = solve_curve(alone, target=0.8, transform="identity")
+    records = [{swept: e, swept + ".1": name, "power": p, "n_sims": 200} for e, name, p in rows]
+    assert solve_curve(records, target=0.8, effect="effect", transform="identity") == solved
+    with pytest.raises(ValueError, match="named 'cond'. It holds: effect, other."):
+        solve_curve(records, target=0.8, effect="cond", transform="identity")
+    pd = pytest.importorskip("pandas")
+    path = tmp_path / "curve.csv"
+    lines = ['"%s","%s","power","n_sims"' % (swept, swept)]
+    path.write_text("\n".join(lines + ['%s,"%s",%s,200' % r for r in rows]), encoding="utf-8")
+    back = pd.read_csv(path)
+    assert list(back)[:2] == [swept, swept + ".1"]
+    assert solve_curve(back, target=0.8, effect="effect", transform="identity") == solved
+
+
 def test_a_record_that_leaves_out_a_missing_rate_is_dropped():
     # R's jsonlite::toJSON() leaves an NA out of a record, where a null was expected, so a curve
     # whose smallest sample gave no fit had no 'power' in its first record. The solver then found

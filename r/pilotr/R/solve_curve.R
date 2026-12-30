@@ -276,8 +276,9 @@
 #'   present.
 #' @param effect Which focal effect to solve for, when the curve holds more than one. Matched
 #'   against the `effect` or `param` column, and not against a leading column of swept values that
-#'   has one of these names. `NULL`, the default, uses every row, which is correct only when the
-#'   curve holds one effect.
+#'   has one of these names. In a curve read back from a CSV or JSON file, the column behind such a
+#'   leading column is called `effect.1` or `param.1`, and is read as well. `NULL`, the default,
+#'   uses every row, which is correct only when the curve holds one effect.
 #' @param transform The scale the swept value is fitted on: `"sqrt"` (the default, for a sample
 #'   size), `"identity"` or `"log"`.
 #' @param level Confidence level for the reported interval.
@@ -448,9 +449,13 @@ target_n <- function(curve, target = 0.8, ...) {
 
 # The rows to fit, after selecting a focal effect if one was named. The columns are taken by
 # position, since a sweep of the coefficient called 'effect' leads with a column of that name, and
-# a leading column of numbers holds the swept values.
+# a leading column of numbers holds the swept values. In the curve of power_mixed(), the column of
+# focal effects has the same name. A CSV or JSON file cannot keep two columns of one name, and
+# read.csv(), jsonlite::toJSON() and pandas.read_csv() all call the second 'effect.1'.
 .solve_rows <- function(curve, effect) {
   if (is.null(effect)) return(seq_len(nrow(curve)))
+  if (is.numeric(curve[[1L]]) && names(curve)[1L] %in% .SOLVE_EFFECT)
+    names(curve)[names(curve) == paste0(names(curve)[1L], ".1")] <- names(curve)[1L]
   col <- which(names(curve) %in% .SOLVE_EFFECT)
   if (length(col) > 1L && is.numeric(curve[[1L]])) col <- setdiff(col, 1L)
   if (!length(col))

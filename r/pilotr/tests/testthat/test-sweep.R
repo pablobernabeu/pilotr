@@ -182,6 +182,22 @@ test_that("a sweep of the coefficient named 'effect' solves for it by name", {
   expect_identical(solved$x, "effect")
   expect_error(solve_curve(curve, target = 0.8, effect = "cond", transform = "identity"),
                "`curve` holds no focal effect named 'cond'. It holds: effect, other.", fixed = TRUE)
+  # A file cannot keep two columns of one name, and the second comes back as 'effect.1'. The focal
+  # effect was then looked for among the swept values.
+  path <- tempfile(fileext = ".csv")
+  on.exit(unlink(path))
+  utils::write.csv(curve, path, row.names = FALSE)
+  json <- jsonlite::fromJSON(jsonlite::toJSON(curve, digits = NA))
+  for (back in list(utils::read.csv(path), json)) {
+    expect_identical(names(back)[1:2], c("effect", "effect.1"))
+    expect_equal(solve_curve(back, target = 0.8, effect = "effect", transform = "identity"), solved)
+    expect_error(solve_curve(back, target = 0.8, effect = "cond", transform = "identity"),
+                 "holds no focal effect named 'cond'. It holds: effect, other.", fixed = TRUE)
+  }
+  # The same holds for a coefficient called 'param' in a curve of precision_design().
+  names(back)[1:2] <- c("param", "param.1")
+  expect_equal(solve_curve(back, target = 0.8, effect = "effect", transform = "identity")$value,
+               solved$value)
   # precision_design() calls the column of focal effects 'param'.
   names(curve)[2] <- "param"
   expect_equal(solve_curve(curve, target = 0.8, effect = "effect", transform = "identity"), solved)

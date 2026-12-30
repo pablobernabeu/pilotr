@@ -107,6 +107,13 @@ CASES = [
                   for e, rate in ((0.2, 0.19), (0.4, 0.45), (0.6, 0.72), (0.8, 0.9))
                   for name, p in (("effect", rate), ("other", 0.05))],
         "target": 0.8, "transform": "identity", "level": 0.95, "effect": "effect"}),
+    # The same sweep of power_mixed(), whose column of focal effects is called 'effect' too. A CSV
+    # or JSON file gives the second column the name 'effect.1'.
+    ("focal_effect_from_a_file", {
+        "curve": [{"effect": e, "effect.1": name, "power": p, "n_returned": 200}
+                  for e, rate in ((0.2, 0.19), (0.4, 0.45), (0.6, 0.72), (0.8, 0.9))
+                  for name, p in (("effect", rate), ("other", 0.05))],
+        "target": 0.8, "transform": "identity", "level": 0.95, "effect": "effect"}),
 ]
 
 # Inputs that solve_curve() refuses, so that the two engines are checked to refuse the same

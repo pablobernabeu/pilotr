@@ -114,7 +114,9 @@
 * `solve_curve()` finds the focal effect of a curve that `sweep_spec()` swept
   over the coefficient called `effect`, the name `build_spec()` gives it. The
   swept values then have the name of the column of focal effects, and the call
-  that the help page recommends stopped with 'no focal effect named'.
+  that the help page recommends stopped with 'no focal effect named'. A curve
+  read back from a CSV or JSON file, where the second column is called
+  `effect.1`, is solved in the same way.
 
 * The scripts from `generate_design_analysis()` and `generate_r_script()` keep
   accented labels in every locale. In a C locale, as in many batch jobs, the
