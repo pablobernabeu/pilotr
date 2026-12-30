@@ -32,7 +32,7 @@ optional extras, needed only by the power tools and `model_data`. The
 [Get started](getting-started.md) guide
 covers installing pilotr and simulating a first data set.
 
-## Where to go next
+## Guides
 
 The guides follow the workflow, from choosing a response family to sizing a study and checking
 that the two languages agree.

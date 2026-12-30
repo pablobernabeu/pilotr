@@ -1,5 +1,8 @@
 ---
 title: "Power and design analysis"
+description: >
+  Power by simulation for two-group and crossed mixed-effects designs, with
+  Type S and Type M errors, power curves and a sample-size justification.
 output: rmarkdown::html_vignette
 vignette: >
   %\VignetteIndexEntry{Power and design analysis}
@@ -208,7 +211,7 @@ residual variation, which leaves the intercepts-only model little to ignore. Whe
 varies more over subjects or items, the intercepts-only model ignores more, and the null
 condition shows what that costs.
 
-## Which model each family gets
+## Model for each family
 
 `power_mixed()` and `precision_design()` choose the fitter by the response family, so that the
 estimates are on the scale the specification's coefficients are written on. The mean estimate,

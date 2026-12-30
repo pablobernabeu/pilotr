@@ -1,5 +1,8 @@
 ---
 title: "Response families"
+description: >
+  The eight response families, from Gaussian outcomes to reaction times,
+  counts, Likert ratings and proportions, and the scale of the effect in each.
 output: rmarkdown::html_vignette
 vignette: >
   %\VignetteIndexEntry{Response families}

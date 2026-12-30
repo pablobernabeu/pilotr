@@ -85,7 +85,7 @@ print(table(data.head(5)))
 
 `pilotr_example()` with no argument lists every bundled specification.
 
-## Where to go next
+## Further guides
 
 [Response families](families.md) shows what each of the eight families generates and which
 scale its effect is written on. [Worked examples](examples.md) gives eight ready-to-run designs,

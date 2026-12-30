@@ -1,5 +1,8 @@
 ---
 title: "Worked examples"
+description: >
+  Eight ready-to-run specifications, with the design of each, its response
+  family and the first rows of its simulated data.
 output: rmarkdown::html_vignette
 vignette: >
   %\VignetteIndexEntry{Worked examples}

@@ -1,5 +1,8 @@
 ---
 title: "Getting started with pilotr"
+description: >
+  A first design, from its specification to simulated data and a self-contained
+  script.
 output: rmarkdown::html_vignette
 vignette: >
   %\VignetteIndexEntry{Getting started with pilotr}
@@ -107,7 +110,7 @@ JSON shown above, which `load_spec()` reads back to exactly the same numbers on 
 cat(generate_r_script(spec))
 ```
 
-## Where to go next
+## Further articles
 
 - [Response families](response-families.html), covering Gaussian, reaction-time, accuracy,
   count, ordinal and proportion outcomes.

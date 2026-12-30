@@ -355,7 +355,7 @@ Draschkow, 2021) offer simulation-based power analysis for mixed-effects models.
 from them in using the cross-language specification and in reporting Type S and Type M alongside
 power.
 
-## Which model each family gets
+## Model for each family
 
 The table sets each response family against the model fitted by this package's `power_mixed`
 and by the R package's `power_mixed()` and `precision_design()`. The R package chooses the

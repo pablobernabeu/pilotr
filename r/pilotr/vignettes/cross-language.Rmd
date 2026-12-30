@@ -1,5 +1,8 @@
 ---
 title: "Cross-language reproducibility"
+description: >
+  The random-number generator that R and Python share, so that one
+  specification and seed give the same data in both.
 output: rmarkdown::html_vignette
 vignette: >
   %\VignetteIndexEntry{Cross-language reproducibility}
@@ -182,7 +185,7 @@ functions both packages use to compute these errors, which return the same doubl
 counts, and formats the errors in the same way. The script `tools/parity/report_cross.py` renders
 a set of stored records in both engines and requires the same text, byte for byte.
 
-## Why this matters
+## Uses of a shared specification
 
 Because every implementation must follow the specification and the generator is shared, a
 design authored once in the app, in R or in Python can be reproduced everywhere. It can be

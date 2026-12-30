@@ -20,7 +20,7 @@ inverse-CDF Poisson and ordinal draws, Marsaglia–Tsang gamma draws for the Bet
 Fisher–Yates item sampler for partial crossing) are derived from those two through a documented,
 identical draw order, which the [Specification](specification.md) page sets out.
 
-## Where the data can differ
+## Differences in the data
 
 Given the same specification and seed, the two implementations produce identical data wherever
 they share a maths library, as on Linux, except in a rare Beta case under R 4.6.0 or later.

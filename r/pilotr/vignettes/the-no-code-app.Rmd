@@ -1,5 +1,8 @@
 ---
 title: "The no-code app"
+description: >
+  The point-and-click app over the design specification: two ways to run it,
+  and the design, simulation and power analysis in it.
 output: rmarkdown::html_vignette
 vignette: >
   %\VignetteIndexEntry{The no-code app}
@@ -47,7 +50,7 @@ through WebAssembly, and nothing is uploaded. Try it at the
 building a design, simulating, inspecting the data, estimating two-group Gaussian power with
 the sample size its curve solves to, and exporting.
 
-## What the app does
+## Design, simulation and power in the app
 
 Describe the design in the left panel: the sample sizes, the factor and its two levels, the
 fixed intercept and effect, a response family, and for crossed designs the random-effect

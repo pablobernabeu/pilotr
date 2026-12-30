@@ -1,5 +1,8 @@
 ---
 title: "Precision and ROPE design analysis"
+description: >
+  Design analysis against a region of practical equivalence (ROPE), at a fixed
+  sample size and over a range of sizes.
 output: rmarkdown::html_vignette
 vignette: >
   %\VignetteIndexEntry{Precision and ROPE design analysis}

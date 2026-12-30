@@ -37,7 +37,7 @@ about −745, leaves a shape parameter of zero, and a lognormal response whose
 `exp(eta + sigma * z)` overflows has no value to return. `simulate` raises a `ValueError` in both
 cases, with the same message as the R package.
 
-## What the families look like
+## Example data of each family
 
 ```python exec="true" session="fam"
 import sys; sys.path.insert(0, "docs")

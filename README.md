@@ -14,7 +14,7 @@
 
 `pilotr` lets researchers pilot a study before they run it.
 
-## Why pilotr
+## Rationale
 
 Most planning tools ask for one effect size and return one power figure. A study also has groups
 and conditions, crossed by-subject and by-item variation, and outcomes that are rarely Gaussian,
@@ -29,7 +29,7 @@ Type M and `precision_design()` withholds the ROPE decisions. For an analysis on
 of their model, `generate_design_analysis()` writes a script that runs a Bayesian design analysis
 in brms.
 
-## How it works
+## One specification, three interfaces
 
 A design is written once, as a small portable specification. That one specification drives three
 interchangeable interfaces which produce identical data, namely a no-code web app, an R package
@@ -89,7 +89,7 @@ repository:
 remotes::install_github("pablobernabeu/pilotr", subdir = "r/pilotr")
 ```
 
-## How pilotr compares to existing tools
+## Comparison with existing tools
 
 The table below places pilotr beside the packages researchers most often use when planning a
 study.
