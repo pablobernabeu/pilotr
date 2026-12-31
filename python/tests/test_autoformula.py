@@ -277,8 +277,11 @@ def test_model_data_warns_about_a_level_that_pandas_read_as_missing(pd, label, t
     spec = _labelled([label, "word"])
     path = str(tmp_path / "sim.csv")
     simulate(spec).to_csv(path)
+    read = pd.read_csv(path)
+    if label == "None" and "None" in set(read["f"]):
+        pytest.skip("pandas before 2.0 reads 'None' as text")
     with pytest.warns(UserWarning) as caught:
-        u = model_data(spec, pd.read_csv(path))["u"].tolist()
+        u = model_data(spec, read)["u"].tolist()
     assert [str(w.message) for w in caught] == [
         "model_data(): the column 'f' has missing values and lacks the level '%s' of that factor, "
         "so its contrast columns are missing in those rows. If the data come from a file, the "
@@ -312,17 +315,17 @@ def test_model_data_says_nothing_of_a_level_that_a_part_of_the_data_lacks(pd):
 
 
 def test_model_data_warns_about_a_file_that_holds_only_the_level_read_as_missing(pd, tmp_path):
-    # The rows of the level 'None' alone come back as a column of missing values. The advice for a
+    # The rows of the level 'NA' alone come back as a column of missing values. The advice for a
     # column without a level, to read it as text, would not mend that.
     from pilotr import model_data
-    spec = _labelled(["None", "word"])
+    spec = _labelled(["NA", "word"])
     path = str(tmp_path / "sim.csv")
     d = pd.DataFrame(simulate(spec).rows)
-    d[d["f"] == "None"].to_csv(path, index=False)
+    d[d["f"] == "NA"].to_csv(path, index=False)
     with pytest.warns(UserWarning) as caught:
         model_data(spec, pd.read_csv(path))
     assert len(caught) == 1
-    assert "has missing values and lacks the levels 'None' and 'word' of" in str(caught[0].message)
+    assert "has missing values and lacks the levels 'NA' and 'word' of" in str(caught[0].message)
     with warnings.catch_warnings():
         warnings.simplefilter("error", UserWarning)
         kept = pd.read_csv(path, keep_default_na=False, na_values=[""])
